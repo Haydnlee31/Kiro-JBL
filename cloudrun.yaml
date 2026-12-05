@@ -30,12 +30,12 @@ spec:
               value: "true"
             - name: GEMINI_ORCHESTRATOR_MODEL
               value: gemini-4-neon
-            - name: GEMINI_TRANSLATION_MODEL
-              value: gemini-4-neon
             - name: GEMINI_DRAFT_MODEL
               value: gemini-4-neon
+            - name: GEMINI_TRANSLATION_MODEL
+              value: gemini-3.5-flash-lite
             - name: GEMINI_COMPANION_MODEL
-              value: gemini-4-neon
+              value: gemini-3.5-flash-lite
             - name: GEMINI_DECISION_MODEL
               value: gemini-decision-1
             - name: GEMINI_TRANSCRIPTION_MODEL

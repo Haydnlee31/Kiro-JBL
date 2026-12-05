@@ -70,9 +70,12 @@ async def _maintenance() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from .ai.adapters import warm_connection
+
     await hub.start()
     await family_events.hub.start()
     task = asyncio.create_task(_maintenance())
+    asyncio.create_task(warm_connection())
     yield
     task.cancel()
     await family_events.hub.stop()

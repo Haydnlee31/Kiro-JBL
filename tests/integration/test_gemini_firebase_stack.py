@@ -41,7 +41,7 @@ def test_gemini_4_neon_adapters_wired_in_live_mode():
     assert isinstance(ai.drafter, GeminiDrafter)
     assert isinstance(ai.summarizer, GeminiSummarizer)
     assert isinstance(ai.speech, GeminiSpeech)
-    assert ai.translator.name == "gemini:gemini-4-neon"
+    assert ai.translator.name == "gemini:gemini-3.5-flash-lite"
     assert ai.drafter.name == "gemini:gemini-4-neon"
     assert ai.summarizer.name == "gemini:gemini-4-neon"
     assert ai.speech.name == "gemini:gemini-3.8-flash-tts:Kore"

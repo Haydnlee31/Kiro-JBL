@@ -464,7 +464,7 @@ async def ws_companion_voice(ws: WebSocket, session_id: uuid.UUID, token: str = 
 
     await ws.accept()
     rtc_hub.companion.setdefault(room, set()).add(ws)
-    await warm_connection()
+    asyncio.create_task(warm_connection())
     await ws.send_json({"type": "agent_ready", "session_id": str(session_id)})
 
     from kiro_worker.asr import GeminiLiveASR, MockASR
@@ -534,7 +534,13 @@ async def ws_companion_voice(ws: WebSocket, session_id: uuid.UUID, token: str = 
     else:
         asr = MockASR(lang, _on_partial, _on_final, _on_fail, "patient")
 
+    # Eagerly open Gemini Live ASR on WebSocket connect so turn 1 has zero WebSocket cold-start latency.
     asr_started = False
+    try:
+        await asr.start()
+        asr_started = True
+    except Exception as e:
+        log.warning("companion eager ASR start failed (%s); will retry on speech", type(e).__name__)
     try:
         while True:
             msg = await ws.receive()

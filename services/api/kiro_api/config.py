@@ -28,12 +28,13 @@ class Settings(BaseSettings):
     # ---- Gemini AI Stack ------------------------------------------------------------------------
     ai_mode: Literal["mock", "live"] = "mock"
     gemini_api_key: str = ""
-    # Main orchestrator: Gemini 4 Neon
+    # Main orchestrator: Gemini 4 Neon (insights, summaries, drafts, slot extraction)
     gemini_orchestrator_model: str = "gemini-4-neon"
-    gemini_translation_model: str = "gemini-4-neon"
     gemini_draft_model: str = "gemini-4-neon"
-    gemini_companion_model: str = "gemini-4-neon"
-    gemini_translation_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
+    # Ultra-low-latency real-time voice pathways (live call caption translation & Companion voice replies)
+    gemini_translation_model: str = "gemini-3.5-flash-lite"
+    gemini_companion_model: str = "gemini-3.5-flash-lite"
+    gemini_translation_thinking_level: Literal["minimal", "low", "medium", "high"] = "minimal"
     gemini_orchestrator_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
 
     # Gemini Decisions API (v1beta, 0 output tokens) for fast intent gating & clinical risk triage
@@ -72,9 +73,9 @@ class Settings(BaseSettings):
     vad_patient_end_silence_ms: int = 1100  # older speakers pause mid-sentence; staff keep the default 800 ms
     vad_staff_end_silence_ms: int = 800
     vad_speculative_pause_ms: int = 400
-    companion_fragment_silence_ms: int = 600
-    companion_turn_silence_ms: int = 1500
-    companion_turn_max_silence_ms: int = 2800
+    companion_fragment_silence_ms: int = 500
+    companion_turn_silence_ms: int = 900
+    companion_turn_max_silence_ms: int = 2000
 
     # Interpreter voice on nurse calls (private per-listener PCM stream over WebSocket)
     interpreter_enabled: bool = True

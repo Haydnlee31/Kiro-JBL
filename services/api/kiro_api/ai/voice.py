@@ -25,7 +25,7 @@ from .adapters import AIUnavailable, _gemini_client
 
 log = logging.getLogger("kiro.voice")
 SAMPLE_RATE = 24000
-CHUNK_BYTES = 4800  # 100 ms of PCM16 mono 24 kHz
+CHUNK_BYTES = 1920  # 40 ms of PCM16 mono 24 kHz for minimal time-to-first-audio
 
 COMPANION_STYLE = (
     "warm, bright, affectionate and unhurried like a caring grown-up daughter chatting with an older parent, "

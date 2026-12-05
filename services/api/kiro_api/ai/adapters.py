@@ -237,12 +237,19 @@ def _gemini_client(settings: Settings, api_version: str = "v1"):
 
 
 async def warm_connection(settings: Settings | None = None) -> None:
-    """Warm up the Gemini client before a call starts. Failures are ignored."""
+    """Pre-open pooled HTTPS/TLS connections to Gemini (v1 + v1beta) so the very first turn has no cold start."""
     s = settings or get_settings()
     if not s.live_ai_configured:
         return
+
+    def _ping() -> None:
+        c1 = _gemini_client(s, "v1")
+        _gemini_client(s, "v1beta")
+        # Lightweight metadata call opens the TLS + HTTP/2 connection pool to generativelanguage.googleapis.com.
+        next(iter(c1.models.list(config={"page_size": 1})), None)
+
     try:
-        await asyncio.wait_for(asyncio.to_thread(_gemini_client, s, "v1"), 5)
+        await asyncio.wait_for(asyncio.to_thread(_ping), 6)
     except Exception:
         pass
 
