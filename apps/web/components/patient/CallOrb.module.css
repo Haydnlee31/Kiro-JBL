@@ -1,0 +1,158 @@
+.orb {
+  position: relative;
+  isolation: isolate;
+  width: clamp(172px, min(80vw, 38svh), 400px);
+  max-width: 100%;
+  flex: none;
+  aspect-ratio: 1.06;
+  border-radius: 50%;
+  margin-inline: auto;
+  --bloom: .27;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.orb[data-state="speaking"] { --bloom: .58; }
+.orb[data-compact] { width: clamp(86px, min(35vw, 19svh), 166px); }
+.orb[data-mini] { width: 64px; margin-inline: 0; }
+
+.orb::before {
+  content: "";
+  position: absolute;
+  inset: -16%;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: var(--bloom);
+  mask-image: radial-gradient(circle closest-side, black 56%, transparent);
+  background:
+    radial-gradient(closest-side at 40% 65%, #f39bab38, transparent 88%),
+    radial-gradient(closest-side at 65% 65%, #ad9cf244, transparent 92%);
+  transition: opacity 220ms ease-out;
+}
+
+.glass {
+  position: absolute;
+  inset: 9%;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 50%;
+  /* Transmitted light from the bowl colors the lower glass. The curved
+     reflections on the sides leave a clear chamber above the floating bead. */
+  background:
+    radial-gradient(ellipse 32% 69% at 3% 63%, #f39bab40, transparent 83%),
+    radial-gradient(ellipse 36% 82% at 97% 69%, #ad9cf25e, transparent 83%),
+    radial-gradient(ellipse 61% 33% at 34% 97%, #ffc9a064, transparent 92%),
+    radial-gradient(ellipse 73% 75% at 36% 0%, #ad9cf22b, transparent 86%),
+    linear-gradient(145deg, #48355270, #513b6578 43%, #6b486b73 76%, #7462d659);
+  box-shadow: inset 0 -1px 3px #fff7ef7a, 0 3px 14px #120e1a33;
+}
+
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid transparent;
+  border-radius: inherit;
+  background:
+    conic-gradient(from 0deg, #ad9cf237, #7462d67d 72deg,
+      #ad9cf2a1 121deg, #fff7efb8 169deg, #ffc9a0ab 209deg,
+      #f39bab87 250deg, #ad9cf24a 280deg, #ad9cf237) border-box;
+  mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(ellipse 60% 43% at 88% 104%, transparent 56%, #ad9cf24b 63%, transparent 70%),
+    radial-gradient(ellipse 58% 48% at 13% 107%, transparent 53%, #ffc9a03d 64%, transparent 72%),
+    radial-gradient(ellipse 39% 13% at 28% 9%, #fff7ef20, transparent 83%);
+}
+
+.silk {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb::before { transition: none; }
+}
+@media (max-height: 500px) {
+  .orb, .orb[data-compact] { width: var(--landscape-orb-width, clamp(60px, 19svh, 94px)); }
+}
+
+.material {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.material canvas { display: block; width: 100%; height: 100%; }
+.orb[data-renderer="glass"] .material { opacity: 1; }
+.orb[data-renderer="glass"] .glass,
+.orb[data-renderer="glass"] .silk { visibility: hidden; }
+
+.cast {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: 4%;
+  width: 70%;
+  height: 7.5%;
+  border-radius: 50%;
+  opacity: .2;
+  transform: translateX(-50%);
+  background:
+    radial-gradient(ellipse 33% 38% at 36% 48%, #ffc9a0 0%, #f39bab6b 42%, transparent 100%),
+    radial-gradient(ellipse 31% 46% at 64% 54%, #ad9cf2 0%, #7462d670 42%, transparent 100%);
+}
+
+.echo {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: 4.7%;
+  width: 74%;
+  height: 5.5%;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  background: linear-gradient(105deg, transparent 4%, #ffc9a0 24%, #fff7ef 43%, transparent 55%, #ad9cf2 72%, transparent 94%);
+  mask-image: radial-gradient(ellipse closest-side, transparent 59%, #0005 72%, #000 80%, transparent 100%);
+}
+
+@media (min-width: 720px) and (min-height: 650px) {
+  .orb:not([data-compact]) { width: min(41svh, 410px); }
+}
+
+@media (any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .orb:hover { cursor: grab; }
+  .orb:active { cursor: grabbing; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .orb { animation: arrive var(--duration-slow) var(--ease-out) both; }
+}
+@keyframes arrive {
+  from { opacity: .15; transform: translateY(5px) scale(.965); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 3D glass object. The canvas overhangs the orb box so the halo and the light on the table below are part of the
+   same render; the CSS bloom, cast and echo would double them. Sideways swipes turn Kiro, vertical pans scroll. */
+.orb[data-renderer="depth"] { touch-action: pan-y; }
+.orb[data-renderer="depth"]::before,
+.orb[data-renderer="depth"] .cast,
+.orb[data-renderer="depth"] .echo,
+.orb[data-renderer="depth"] .glass,
+.orb[data-renderer="depth"] .silk { display: none; }
+.orb[data-renderer="depth"] .material { inset: -20% -24% -34%; width: auto; height: auto; opacity: 1; }

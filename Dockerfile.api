@@ -1,0 +1,13 @@
+# Kiro API + worker (one container). Build: docker build -f Dockerfile.api -t kiro-api .
+FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY alembic.ini ./
+COPY services ./services
+COPY scripts/start-cloud.sh ./scripts/start-cloud.sh
+RUN uv sync --frozen --no-dev && mkdir -p .data/tts && chmod +x scripts/start-cloud.sh
+ENV PATH="/app/.venv/bin:$PATH"
+EXPOSE 8000
+CMD ["./scripts/start-cloud.sh"]

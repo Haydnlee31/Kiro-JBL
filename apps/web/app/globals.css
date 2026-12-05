@@ -1,0 +1,578 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   Kiro design system — tokens
+   Calm, near-monochrome, hairline borders, soft radii, one "dawn" gradient
+   (apricot → rose → lilac) that belongs to Kiro. Live reference: /design.
+   Token NAMES are a contract with the screens (bg-sunken, text-muted, border-line, …): rename only with care.
+   ========================================================================== */
+@theme {
+  /* Surfaces & ink (warm neutral greys) */
+  --color-bg: #fbfbfa;
+  --color-surface: #ffffff;
+  --color-sunken: #f4f4f2;
+  --color-raised: #ffffff;
+  --color-ink: #121211;
+  --color-ink-2: #3d3c39;
+  --color-muted: #6a6863; /* 5.4:1 on white, 5.1:1 on sunken */
+  --color-faint: #9b9892; /* decorative only (never text that matters) */
+  --color-line: rgb(18 18 17 / 0.09);
+  --color-line-strong: rgb(18 18 17 / 0.17);
+  --color-overlay: rgb(18 18 17 / 0.32);
+
+  /* Accent — a deep lilac taken from the end of Kiro's gradient. Selection, links, focus, "on" states. */
+  --color-accent: oklch(0.5 0.16 288);
+  --color-accent-hover: oklch(0.44 0.15 288);
+  --color-accent-soft: oklch(0.965 0.018 300);
+  --color-accent-ink: oklch(0.42 0.14 288);
+
+  /* Kiro dawn gradient stops (brand; avatar, logo, a single highlight per screen) */
+  --color-dawn-1: oklch(0.88 0.08 60); /* apricot */
+  --color-dawn-2: oklch(0.79 0.11 15); /* rose */
+  --color-dawn-3: oklch(0.76 0.11 295); /* lilac */
+  --color-dawn-4: oklch(0.56 0.15 285); /* dusk */
+  --color-dawn-cream: oklch(0.98 0.015 70);
+
+  /* Semantic — used sparingly, always with an icon or words */
+  --color-success: oklch(0.5 0.11 155);
+  --color-success-soft: oklch(0.965 0.025 155);
+  --color-warn: oklch(0.5 0.11 65);
+  --color-warn-soft: oklch(0.97 0.035 85);
+  --color-danger: oklch(0.52 0.18 25);
+  --color-danger-hover: oklch(0.46 0.17 25);
+  --color-danger-soft: oklch(0.965 0.022 25);
+
+  /* Type */
+  --font-sans:
+    var(--font-geist), "PingFang SC", "Hiragino Sans GB", var(--font-noto-sc), "Microsoft YaHei", ui-sans-serif, system-ui,
+    sans-serif;
+  --font-zh:
+    var(--font-geist), "PingFang SC", "Hiragino Sans GB", var(--font-noto-sc), "Microsoft YaHei", ui-sans-serif, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-caption: 0.8125rem; /* 13 */
+  --text-caption--line-height: 1.125rem;
+  --text-body: 0.9375rem; /* 15 — nurse body */
+  --text-body--line-height: 1.4rem;
+  --text-body-lg: 1.125rem; /* 18 — patient body minimum */
+  --text-body-lg--line-height: 1.65rem;
+  --text-title: 1.375rem; /* 22 */
+  --text-title--line-height: 1.75rem;
+  --text-title--letter-spacing: -0.015em;
+  --text-display: 2.25rem; /* 36 */
+  --text-display--line-height: 2.5rem;
+  --text-display--letter-spacing: -0.03em;
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+
+  /* Elevation: hairline first, shadow second */
+  --shadow-card: 0 1px 2px rgb(18 18 17 / 0.04);
+  --shadow-raised: 0 1px 2px rgb(18 18 17 / 0.04), 0 4px 16px -6px rgb(18 18 17 / 0.08);
+  --shadow-pop: 0 0 0 1px rgb(18 18 17 / 0.06), 0 16px 40px -12px rgb(18 18 17 / 0.22), 0 2px 6px rgb(18 18 17 / 0.04);
+
+  /* Motion */
+  --ease-calm: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 320ms;
+
+  --animate-spin: spin 0.9s linear infinite;
+}
+
+/* Dark scope — wrap a region (e.g. an immersive call screen) in `.theme-dark`. Utilities read these vars. */
+.theme-dark {
+  --color-bg: #0e0e0d;
+  --color-surface: #171716;
+  --color-sunken: #1f1f1d;
+  --color-raised: #232321;
+  --color-ink: #f5f4f1;
+  --color-ink-2: #d6d4cf;
+  --color-muted: #a19e97;
+  --color-faint: #6d6a64;
+  --color-line: rgb(255 255 255 / 0.1);
+  --color-line-strong: rgb(255 255 255 / 0.18);
+  --color-overlay: rgb(0 0 0 / 0.55);
+  --color-accent: oklch(0.76 0.11 295);
+  --color-accent-hover: oklch(0.82 0.09 295);
+  --color-accent-soft: oklch(0.3 0.06 290);
+  --color-accent-ink: oklch(0.84 0.08 295);
+  --color-success: oklch(0.75 0.12 155);
+  --color-success-soft: oklch(0.3 0.05 155);
+  --color-warn: oklch(0.8 0.11 75);
+  --color-warn-soft: oklch(0.32 0.05 75);
+  --color-danger: oklch(0.62 0.19 25);
+  --color-danger-hover: oklch(0.56 0.18 25);
+  --color-danger-soft: oklch(0.3 0.07 25);
+  color-scheme: dark;
+  background: var(--color-bg);
+  color: var(--color-ink);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--color-bg);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "ss01", "cv11";
+  }
+  :lang(zh) {
+    font-family: var(--font-zh);
+    letter-spacing: 0.01em;
+  }
+  ::selection {
+    background: oklch(0.88 0.06 295);
+    color: var(--color-ink);
+  }
+  /* Visible, consistent focus ring for keyboard users (never removed). */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="radio"],
+  [role="switch"] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@utility transition-calm {
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-calm);
+}
+
+/* Tabular numbers for times, counters and timers. */
+@utility nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one brand gradient, as a fill / text fill. Use at most once per view. */
+@utility bg-dawn {
+  background-image: linear-gradient(
+    125deg,
+    var(--color-dawn-1) 0%,
+    var(--color-dawn-2) 45%,
+    var(--color-dawn-3) 85%,
+    var(--color-dawn-4) 120%
+  );
+}
+@utility bg-dawn-soft {
+  background-color: var(--color-surface);
+  background-image:
+    radial-gradient(120% 90% at 0% 0%, oklch(0.97 0.03 60 / 0.9), transparent 60%),
+    radial-gradient(100% 100% at 100% 100%, oklch(0.95 0.035 295 / 0.9), transparent 60%);
+}
+@utility text-dawn {
+  background-image: linear-gradient(110deg, oklch(0.62 0.15 35), oklch(0.55 0.17 350) 45%, oklch(0.5 0.16 288));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ------------------------------------------------------------- animations */
+@keyframes kiro-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kiro-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes kiro-sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes kiro-sheet-left {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes kiro-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes kiro-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes kiro-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@keyframes kiro-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+.anim-in {
+  animation: kiro-fade-in var(--duration-base) var(--ease-calm) both;
+}
+.anim-pop {
+  animation: kiro-pop-in var(--duration-fast) var(--ease-out) both;
+}
+.anim-overlay {
+  animation: kiro-overlay-in var(--duration-base) ease-out both;
+}
+.anim-sheet-up {
+  animation: kiro-sheet-up var(--duration-slow) var(--ease-out) both;
+}
+.anim-sheet-left {
+  animation: kiro-sheet-left var(--duration-slow) var(--ease-out) both;
+}
+.anim-pulse {
+  animation: kiro-pulse 1.6s ease-in-out infinite;
+}
+.anim-ring {
+  animation: kiro-ring 1.8s var(--ease-calm) infinite;
+}
+.skeleton {
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--color-sunken) 0%, color-mix(in oklab, var(--color-sunken), white 55%) 50%, var(--color-sunken) 100%);
+  background-size: 200% 100%;
+  animation: kiro-shimmer 1.6s ease-in-out infinite;
+}
+
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Thin, quiet scrollbars for dense nurse panes. */
+.scroll-quiet {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+/* ==========================================================================
+   KiroAvatar — an abstract, living presence (components/brand/KiroAvatar.tsx).
+   Driven by data-state and --lvl (0..1, voice level written in rAF).
+   ========================================================================== */
+.kiro-avatar {
+  --lvl: 0;
+  --c1: var(--color-dawn-1);
+  --c2: var(--color-dawn-2);
+  --c3: var(--color-dawn-3);
+  --c4: var(--color-dawn-4);
+  --cream: var(--color-dawn-cream);
+  position: relative;
+  display: inline-block;
+  flex: none;
+  isolation: isolate;
+  vertical-align: middle;
+}
+.kiro-avatar[data-state="offline"] {
+  --c1: #e9e7e3;
+  --c2: #d6d3ce;
+  --c3: #c4c1bb;
+  --c4: #a29f99;
+  --cream: #f6f5f3;
+}
+.ka-halo {
+  position: absolute;
+  inset: -14%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, oklch(0.8 0.1 330 / 0.38), oklch(0.78 0.1 295 / 0.16) 62%, transparent 100%);
+  opacity: 0;
+  transform: scale(calc(0.9 + var(--lvl) * 0.25));
+  transition:
+    opacity 400ms var(--ease-calm),
+    transform 100ms linear;
+  z-index: -1;
+  pointer-events: none;
+}
+.kiro-avatar[data-state="listening"] .ka-halo,
+.kiro-avatar[data-state="speaking"] .ka-halo {
+  opacity: calc(0.55 + var(--lvl) * 0.45);
+}
+.kiro-avatar[data-state="thinking"] .ka-halo {
+  opacity: 0.45;
+  animation: ka-halo-breathe 1.8s ease-in-out infinite;
+}
+.kiro-avatar[data-tier="xs"] .ka-halo {
+  display: none;
+}
+/* Inline sizes: hold still unless something is happening (many may be on screen). */
+.kiro-avatar[data-tier="xs"][data-state="idle"] .ka-blob,
+.kiro-avatar[data-tier="xs"][data-state="idle"] .ka-body {
+  animation: none;
+}
+.ka-body {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background:
+    radial-gradient(70% 70% at 30% 25%, var(--cream) 0%, transparent 55%),
+    linear-gradient(140deg, var(--c1) 5%, var(--c2) 48%, var(--c3) 80%, var(--c4) 110%);
+  box-shadow:
+    inset 0 -0.06em 0.18em -0.06em oklch(0.45 0.12 285 / 0.35),
+    0 0.1em 0.3em -0.14em oklch(0.5 0.12 300 / 0.45);
+  transform: scale(calc(1 + var(--lvl) * 0.07));
+  transition:
+    transform 90ms linear,
+    filter 600ms var(--ease-calm);
+  animation: ka-morph 14s ease-in-out infinite;
+}
+.kiro-avatar[data-tier="xs"] .ka-body {
+  box-shadow: inset 0 -0.08em 0.16em -0.08em oklch(0.45 0.12 285 / 0.35);
+}
+.kiro-avatar[data-state="offline"] .ka-body {
+  box-shadow: inset 0 0 0 1px rgb(18 18 17 / 0.06);
+  animation: none;
+}
+.ka-blob {
+  position: absolute;
+  border-radius: 50%;
+  mix-blend-mode: normal;
+  will-change: transform;
+}
+.ka-b1 {
+  width: 85%;
+  height: 85%;
+  left: -20%;
+  top: -18%;
+  background: radial-gradient(closest-side, var(--c1), transparent);
+  animation: ka-drift-1 11s ease-in-out infinite;
+}
+.ka-b2 {
+  width: 80%;
+  height: 80%;
+  right: -22%;
+  bottom: -24%;
+  background: radial-gradient(closest-side, var(--c4), transparent);
+  opacity: 0.75;
+  animation: ka-drift-2 13s ease-in-out infinite;
+}
+.ka-b3 {
+  width: 70%;
+  height: 70%;
+  left: 18%;
+  top: 30%;
+  background: radial-gradient(closest-side, var(--c2), transparent);
+  opacity: 0.85;
+  animation: ka-drift-3 9s ease-in-out infinite;
+}
+.ka-swirl {
+  position: absolute;
+  inset: -25%;
+  background: conic-gradient(from 0deg at 50% 50%, transparent 0deg, oklch(1 0 0 / 0.32) 70deg, transparent 150deg, transparent 360deg);
+  -webkit-mask-image: radial-gradient(closest-side, transparent 18%, #000 60%);
+  mask-image: radial-gradient(closest-side, transparent 18%, #000 60%);
+  opacity: 0;
+  transition: opacity 500ms var(--ease-calm);
+}
+.ka-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(38% 26% at 34% 22%, oklch(1 0 0 / 0.75), transparent 70%),
+    radial-gradient(90% 60% at 50% 120%, oklch(0.45 0.12 285 / 0.18), transparent 70%);
+  pointer-events: none;
+}
+
+/* States */
+.kiro-avatar[data-state="listening"] .ka-body {
+  animation-duration: 8s;
+}
+.kiro-avatar[data-state="listening"] .ka-blob {
+  animation-duration: 6s;
+}
+.kiro-avatar[data-state="thinking"] .ka-swirl {
+  opacity: 1;
+  animation: ka-spin 2.4s linear infinite;
+}
+.kiro-avatar[data-state="thinking"] .ka-body {
+  animation:
+    ka-morph 5s ease-in-out infinite,
+    ka-glow 1.8s ease-in-out infinite;
+}
+.kiro-avatar[data-state="speaking"] .ka-body {
+  animation-duration: 4.5s;
+}
+.kiro-avatar[data-state="speaking"] .ka-blob {
+  animation-duration: 3.2s;
+}
+.kiro-avatar[data-state="speaking"] .ka-b3 {
+  transform: scale(calc(1 + var(--lvl) * 0.5));
+}
+/* When no live level is supplied, "speaking" pulses on its own. */
+.kiro-avatar[data-state="speaking"][data-autolevel] .ka-body {
+  animation:
+    ka-morph 4.5s ease-in-out infinite,
+    ka-talk 1.1s ease-in-out infinite;
+}
+.kiro-avatar[data-state="offline"] .ka-blob,
+.kiro-avatar[data-state="offline"] .ka-sheen {
+  animation: none;
+  opacity: 0.5;
+}
+
+@keyframes ka-morph {
+  0%,
+  100% {
+    border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%;
+  }
+  25% {
+    border-radius: 54% 46% 52% 48% / 47% 53% 47% 53%;
+  }
+  50% {
+    border-radius: 47% 53% 46% 54% / 53% 46% 54% 47%;
+  }
+  75% {
+    border-radius: 52% 48% 55% 45% / 48% 54% 46% 52%;
+  }
+}
+@keyframes ka-drift-1 {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(22%, 14%) scale(1.12);
+  }
+}
+@keyframes ka-drift-2 {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(-18%, -20%) scale(1.15);
+  }
+}
+@keyframes ka-drift-3 {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  33% {
+    transform: translate(-22%, -18%) scale(0.9);
+  }
+  66% {
+    transform: translate(12%, -26%) scale(1.08);
+  }
+}
+@keyframes ka-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes ka-glow {
+  0%,
+  100% {
+    filter: brightness(1) saturate(1);
+  }
+  50% {
+    filter: brightness(1.07) saturate(1.12);
+  }
+}
+@keyframes ka-talk {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.045);
+  }
+  60% {
+    transform: scale(0.99);
+  }
+}
+@keyframes ka-halo-breathe {
+  0%,
+  100% {
+    transform: scale(0.92);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  .kiro-avatar,
+  .kiro-avatar * {
+    animation: none !important;
+  }
+  .kiro-avatar .ka-body,
+  .kiro-avatar .ka-halo {
+    transform: none !important;
+  }
+}

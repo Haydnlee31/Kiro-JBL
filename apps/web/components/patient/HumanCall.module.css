@@ -1,0 +1,290 @@
+/* Patient on a call with a real person: the person is the centre, Kiro sits small between you. */
+.call {
+  color-scheme: dark;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 50% 18%, #30213c 0%, transparent 52%),
+    radial-gradient(ellipse at 8% 70%, #211921 0%, transparent 45%),
+    #100e16;
+  --color-bg: #15121c;
+  --color-surface: #29222e;
+  --color-sunken: #37303e;
+  --color-raised: #2b2433;
+  --color-ink: #fbf5f2;
+  --color-ink-2: #e4dbe2;
+  --color-muted: #beb0c1;
+  --color-line: rgb(255 232 250 / 12%);
+  --color-line-strong: rgb(255 232 250 / 23%);
+  --voice: 0;
+  --voice-slow: 0;
+  --mine: 0;
+}
+
+/* Warm light follows the other person's voice; cool light rises with your own. */
+.aura {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.aura::before,
+.aura::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  border-radius: 50%;
+  filter: blur(48px);
+  translate: -50% 0;
+}
+.aura::before {
+  top: -12%;
+  width: min(120vw, 560px);
+  height: 46%;
+  background: radial-gradient(closest-side, #f39bab55, #ffc9a022 60%, transparent);
+  opacity: calc(.3 + var(--voice-slow) * .9);
+}
+.aura::after {
+  bottom: -16%;
+  width: min(130vw, 600px);
+  height: 40%;
+  background: radial-gradient(closest-side, #ad9cf244, #7462d622 60%, transparent);
+  opacity: calc(.22 + var(--mine) * 1.1);
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.portrait {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 92px;
+  height: 92px;
+  flex: none;
+}
+.portrait[data-big] { width: 120px; height: 120px; }
+.face {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  font-size: 2.125rem;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  color: #2a1d33;
+  background: linear-gradient(140deg, #ffe2cc, #f7b9c4 55%, #cfc3fb);
+  box-shadow: inset 0 -6px 14px rgb(116 98 214 / 25%), 0 6px 20px rgb(0 0 0 / 35%);
+  transition: filter .3s;
+  user-select: none;
+}
+.portrait[data-big] .face { font-size: 2.625rem; }
+.portrait[data-dim] .face { filter: grayscale(.7) brightness(.7); }
+
+.ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid #f39bab;
+  pointer-events: none;
+  opacity: min(.9, calc(var(--voice) * 1.3));
+  transform: scale(calc(1.06 + var(--voice) * .18));
+}
+.ring:nth-child(2) {
+  border-color: #ffc9a0;
+  opacity: min(.7, calc(var(--voice-slow) * 1));
+  transform: scale(calc(1.16 + var(--voice-slow) * .34));
+}
+.ring:nth-child(3) {
+  border-color: #ad9cf2;
+  opacity: min(.5, calc(var(--voice-slow) * .7));
+  transform: scale(calc(1.26 + var(--voice-slow) * .5));
+}
+.spin {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: #ad9cf2;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+
+.name {
+  margin-top: .7rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  line-height: 1.2;
+}
+
+/* "Captions on · nothing is recorded" */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: .3rem .3rem .3rem .75rem;
+  border-radius: 99px;
+  background: rgb(255 247 255 / 6%);
+  box-shadow: inset 0 1px rgb(255 255 255 / 6%);
+  color: var(--color-ink-2);
+  font-size: .875rem;
+}
+.cc {
+  flex: none;
+  padding: 2px 5px;
+  border: 1.5px solid currentColor;
+  border-radius: 5px;
+  font-size: .6875rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: .02em;
+}
+.pill button {
+  min-height: 2.25rem;
+  padding: 0 .75rem;
+  border-radius: 99px;
+  color: var(--color-ink);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pill button:hover { background: rgb(255 247 255 / 8%); }
+
+/* Kiro, small, between you */
+.bridge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  min-height: 3.5rem;
+  color: var(--color-ink-2);
+  font-size: .9375rem;
+}
+.bridge [data-mini] { margin: -.5rem -.25rem -.5rem -.75rem; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 2.25rem;
+  margin-left: .5rem;
+  padding: 0 .7rem;
+  border-radius: 99px;
+  background: rgb(255 247 255 / 6%);
+  color: var(--color-ink-2);
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+
+/* Captions read like a conversation */
+.captions {
+  mask-image: linear-gradient(transparent, #000 2rem);
+}
+.line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: rise .35s cubic-bezier(.16, 1, .3, 1) both;
+}
+.line[data-speaker="me"] { align-items: flex-end; text-align: right; }
+.who { font-size: .8125rem; font-weight: 500; color: var(--color-muted); }
+.said {
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--color-ink);
+  text-align: inherit;
+  transition: color .3s, font-size .3s;
+}
+.line[data-old] .said { font-size: 1.1875rem; color: var(--color-ink-2); }
+.line[data-speaker="me"] .said { max-width: 90%; font-size: 1.0625rem; font-weight: 400; color: var(--color-ink-2); }
+.line[data-state="partial"] .said,
+.line[data-pending] .said { font-size: 1.125rem; font-weight: 400; color: var(--color-muted); }
+.line[data-reading] .said {
+  background: linear-gradient(90deg, #fff7ef, #ffc9a0, #f39bab, #ad9cf2, #fff7ef);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: sheen 2.2s linear infinite;
+}
+.tap { cursor: pointer; border-radius: .5rem; }
+.tap:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
+.original { font-size: .9375rem; color: var(--color-muted); }
+.note { font-size: .8125rem; color: var(--color-muted); }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes sheen { to { background-position: -300% 0; } }
+
+/* Hard to follow? */
+.nudge {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .25rem .75rem;
+  padding: .875rem .875rem .75rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 1.375rem;
+  background: #2b2234;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 40%);
+  animation: pop .45s cubic-bezier(.16, 1, .3, 1) both;
+}
+.nudge > span:first-child { grid-row: span 2; }
+.nudge b { font-size: 1.0625rem; font-weight: 600; }
+.nudge p { margin: 0; color: var(--color-ink-2); font-size: .9375rem; line-height: 1.4; }
+.nudgeActions { grid-column: 1 / -1; display: flex; gap: .5rem; margin-top: .5rem; }
+.nudgeActions button { min-height: 2.75rem; padding: 0 1rem; border-radius: 99px; font-weight: 500; }
+.dawnButton {
+  flex: 1;
+  background: linear-gradient(135deg, #ffc9a0, #f39bab 50%, #ad9cf2);
+  color: #241a2e;
+  font-weight: 600 !important;
+}
+@keyframes pop { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
+
+/* One-tap asks */
+.asks { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem; }
+.asks button {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-height: 2.75rem;
+  padding: 0 .65rem;
+  border-radius: 99px;
+  background: rgb(255 247 255 / 6%);
+  color: var(--color-ink-2);
+  font-size: .8125rem;
+  white-space: nowrap;
+}
+.asks button:hover { background: rgb(255 247 255 / 10%); }
+.asks button:disabled { opacity: .6; }
+
+/* Microphone ring follows your own voice */
+.micRing {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px solid #ad9cf2;
+  pointer-events: none;
+  opacity: min(.9, calc(var(--mine) * 1.4));
+  transform: scale(calc(1 + var(--mine) * .25));
+}
+.listen[aria-pressed="true"] { background: linear-gradient(135deg, #ffc9a0, #f39bab 50%, #ad9cf2) !important; color: #241a2e !important; }
+.dot {
+  display: block;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff7ef, #ffc9a0 30%, #f39bab 55%, #ad9cf2 80%, #7462d6);
+}
+.listen[aria-pressed="true"] .dot { box-shadow: 0 0 0 3px #fff7ef; }
+.nudge .dot { width: 36px; height: 36px; box-shadow: 0 0 18px #f39bab66; }
+
+@media (prefers-reduced-motion: reduce) {
+  .line, .nudge, .spin, .line[data-reading] .said { animation: none; }
+  .line[data-reading] .said { color: #ffc9a0; background: none; }
+}

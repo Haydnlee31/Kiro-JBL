@@ -1,0 +1,237 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures
+// for Kiro's WebRTC P2P signaling collection:
+//
+// Collection: rtc_rooms
+// Document ID: {roomId} (1..128 chars)
+// Description: Optional room metadata document authorizing call participants.
+// Fields:
+//   - participants: list<string> (required, 1..2 unique Firebase Auth UIDs, each 1..128 chars)
+//   - createdAt: timestamp (required, must equal request.time on create, immutable on update)
+//
+// Subcollection: rtc_rooms/{roomId}/signals
+// Document ID: {signalId} (auto-generated)
+// Description: Immutable append-only WebRTC SDP offer/answer and ICE candidate messages.
+// Fields:
+//   - type: string (required, enum: 'offer' | 'answer' | 'ice')
+//   - from: string (required, 1..128 chars, must equal request.auth.uid or 'user:' + request.auth.uid)
+//   - createdAt: timestamp (required, must equal request.time on create)
+//   - sdp: map (required when type in ['offer', 'answer'], forbidden when type == 'ice')
+//       - type: string (required, must match parent signal type: 'offer' | 'answer')
+//       - sdp: string (required, 1..65536 chars)
+//   - candidate: map (required when type == 'ice', forbidden when type in ['offer', 'answer'])
+//       - candidate: string (required, 0..2048 chars)
+//       - sdpMid: string | null (optional, <= 128 chars)
+//       - sdpMLineIndex: int | null (optional, 0..64)
+//       - usernameFragment: string | null (optional, <= 256 chars)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the resource by UID
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID field matches authenticated user on create (if present)
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure UID field is not modified on update (if present)
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required top-level fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate top-level document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string is non-empty and within [minLen, maxLen]
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate that a map contains only allowed keys
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // Validate that a sender identity matches the authenticated Firebase user
+    function isSignalSender(fromField) {
+      return isAuthenticated() &&
+        isValidString(fromField, 1, 128) &&
+        (fromField == request.auth.uid ||
+         fromField == ('user:' + request.auth.uid));
+    }
+
+    // Validate participant list (1..2 unique non-empty UID strings)
+    function isValidParticipantsList(participants) {
+      return participants is list &&
+        participants.size() >= 1 &&
+        participants.size() <= 2 &&
+        isValidString(participants[0], 1, 128) &&
+        (participants.size() == 1 ||
+          (isValidString(participants[1], 1, 128) &&
+           participants[1] != participants[0]));
+    }
+
+    // Enforce room membership when the optional rtc_rooms/{roomId} doc exists
+    function isRoomParticipant(roomId) {
+      let roomPath = /databases/$(database)/documents/rtc_rooms/$(roomId);
+      return isAuthenticated() &&
+        roomId.size() >= 1 &&
+        roomId.size() <= 128 &&
+        (!exists(roomPath) ||
+          (get(roomPath).data.participants is list &&
+           request.auth.uid in get(roomPath).data.participants));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Validate rtc_rooms/{roomId} metadata document (used on create & update)
+    function isValidRtcRoom(data) {
+      return hasOnlyAllowedFields(['participants', 'createdAt']) &&
+        hasRequiredFields(['participants', 'createdAt']) &&
+        isValidParticipantsList(data.participants) &&
+        data.createdAt is timestamp;
+    }
+
+    // Validate WebRTC SDP offer/answer payload
+    function isValidSdpMap(sdpData, expectedType) {
+      return isValidMap(sdpData, ['type', 'sdp']) &&
+        sdpData.keys().hasAll(['type', 'sdp']) &&
+        sdpData.type is string &&
+        sdpData.type == expectedType &&
+        isValidString(sdpData.sdp, 1, 65536);
+    }
+
+    // Validate WebRTC ICE candidate payload
+    function isValidCandidateMap(candData) {
+      return isValidMap(candData, ['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment']) &&
+        candData.keys().hasAll(['candidate']) &&
+        isValidString(candData.candidate, 0, 2048) &&
+        (!('sdpMid' in candData) ||
+          candData.sdpMid == null ||
+          isValidString(candData.sdpMid, 0, 128)) &&
+        (!('sdpMLineIndex' in candData) ||
+          candData.sdpMLineIndex == null ||
+          (candData.sdpMLineIndex is int &&
+           candData.sdpMLineIndex >= 0 &&
+           candData.sdpMLineIndex <= 64)) &&
+        (!('usernameFragment' in candData) ||
+          candData.usernameFragment == null ||
+          isValidString(candData.usernameFragment, 0, 256));
+    }
+
+    // Validate rtc_rooms/{roomId}/signals/{signalId} document
+    function isValidSignal(data) {
+      return hasOnlyAllowedFields(['type', 'from', 'createdAt', 'sdp', 'candidate']) &&
+        hasRequiredFields(['type', 'from', 'createdAt']) &&
+        data.type is string &&
+        data.type in ['offer', 'answer', 'ice'] &&
+        isSignalSender(data.from) &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time &&
+        (
+          (data.type in ['offer', 'answer'] &&
+            'sdp' in data &&
+            !('candidate' in data) &&
+            isValidSdpMap(data.sdp, data.type)) ||
+          (data.type == 'ice' &&
+            'candidate' in data &&
+            !('sdp' in data) &&
+            isValidCandidateMap(data.candidate))
+        );
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /rtc_rooms/{roomId} {
+      // Only listed participants may read room metadata
+      allow read: if isAuthenticated() &&
+        resource.data.participants is list &&
+        request.auth.uid in resource.data.participants;
+
+      // Authenticated participant may create room metadata with server timestamp
+      allow create: if isAuthenticated() &&
+        roomId.size() >= 1 &&
+        roomId.size() <= 128 &&
+        isValidRtcRoom(request.resource.data) &&
+        request.auth.uid in request.resource.data.participants &&
+        request.resource.data.createdAt == request.time;
+
+      // Existing participant may update room metadata while keeping createdAt immutable
+      allow update: if isAuthenticated() &&
+        resource.data.participants is list &&
+        request.auth.uid in resource.data.participants &&
+        isValidRtcRoom(request.resource.data) &&
+        request.auth.uid in request.resource.data.participants &&
+        areImmutableFieldsUnchanged(['createdAt']);
+
+      // Existing participant may clean up room metadata on call end
+      allow delete: if isAuthenticated() &&
+        resource.data.participants is list &&
+        request.auth.uid in resource.data.participants;
+
+      // WebRTC P2P signaling subcollection (immutable append-only)
+      match /signals/{signalId} {
+        // Authenticated room participants may read/listen to room signals
+        allow read: if isRoomParticipant(roomId);
+
+        // Authenticated room participants may append valid signals with their own identity
+        allow create: if isRoomParticipant(roomId) &&
+          isValidSignal(request.resource.data);
+
+        // Signals are immutable append-only records
+        allow update: if false;
+
+        // Only the original sender may delete their own signals during cleanup
+        allow delete: if isRoomParticipant(roomId) &&
+          isSignalSender(resource.data.from);
+      }
+    }
+
+    // ===============================================================
+    // Default Deny All Other Collections
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

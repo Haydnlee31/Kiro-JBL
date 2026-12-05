@@ -1,0 +1,17 @@
+# Local development database. App processes (api, worker, web) run on the host; see README.
+name: kiro
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: kiro
+      POSTGRES_PASSWORD: kiro
+      POSTGRES_DB: kiro
+    ports: ["5433:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kiro"]
+      interval: 2s
+      retries: 30
+volumes:
+  pgdata:

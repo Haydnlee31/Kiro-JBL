@@ -1,0 +1,145 @@
+.dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--color-ink);
+}
+
+.dialog::backdrop { background: #100e16; }
+
+.frame {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 39rem);
+  height: 100%;
+  min-height: min-content;
+  margin-inline: auto;
+  gap: .7rem;
+  padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem max(1rem, env(safe-area-inset-bottom));
+}
+
+.frame.ringing { padding-top: max(12dvh, env(safe-area-inset-top)); }
+.frame header { flex-shrink: 0; }
+.frame h2 { overflow-wrap: anywhere; max-width: 100%; }
+.body { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: .5rem; }
+/* Captions consent: one slim glass row, not a card. */
+.consent {
+  flex: none;
+  align-self: center;
+  width: min(100%, 26rem);
+  padding: .5rem .6rem .5rem 1rem;
+  border-radius: 999px;
+  background: rgb(255 244 252 / 6%);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), inset 0 0 0 1px rgb(255 232 250 / 8%);
+  font-size: .875rem;
+}
+.consent label > span:first-child { font-size: .875rem; }
+.consent [data-testid="caption-state"] { font-size: .75rem; }
+.error {
+  flex: none;
+  border: 1px solid #ffca8c58;
+  border-radius: .875rem;
+  padding: .5rem .875rem;
+  background: #362c27;
+  color: #ffe0b9;
+}
+.transcript {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 7rem;
+  -webkit-mask-image: linear-gradient(transparent, #000 2.5rem);
+  mask-image: linear-gradient(transparent, #000 2.5rem);
+}
+/* Controls rest in one liquid-glass capsule. */
+.actions {
+  display: flex;
+  align-self: center;
+  justify-content: center;
+  gap: clamp(.5rem, 3vw, 1.25rem);
+  flex: none;
+  margin-top: auto;
+  margin-bottom: .25rem;
+  padding: .75rem 1.25rem .6rem;
+  border-radius: 2.75rem;
+  background: linear-gradient(180deg, rgb(255 244 252 / 8%), rgb(255 244 252 / 3%));
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), inset 0 0 0 1px rgb(255 232 250 / 8%), 0 24px 50px -24px rgb(0 0 0 / 70%);
+}
+.frame.ringing .actions { background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+@media (prefers-reduced-transparency: reduce) {
+  .consent { background: #2a2331; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .frame:not(.ringing) .actions { background: #241e2b; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+.minimize {
+  position: absolute;
+  top: max(.875rem, env(safe-area-inset-top));
+  right: max(.875rem, env(safe-area-inset-right));
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-ink-2);
+}
+.minimize:hover { background: var(--color-sunken); }
+
+.resume {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 45;
+  display: flex;
+  max-width: calc(100vw - 2rem);
+  min-height: 3rem;
+  align-items: center;
+  gap: .6rem;
+  padding: .6rem 1.25rem;
+  border: 1px solid #ffa6c355;
+  border-radius: 1.5rem;
+  background: #30213c;
+  color: #fff7ef;
+  box-shadow: 0 .5rem 1.75rem #140c2040;
+}
+.resume span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume svg { flex: none; }
+
+@media (max-height: 640px) {
+  .frame { gap: .4rem; padding-block: max(.5rem, env(safe-area-inset-top)) max(.5rem, env(safe-area-inset-bottom)); }
+  .frame.ringing { padding-top: max(5dvh, env(safe-area-inset-top)); }
+}
+
+/* Short screens (laptops at 720–820px): the person becomes one row so the captions keep their room. */
+@media (max-height: 820px) {
+  .frame:not(.ringing) > header {
+    flex-direction: row;
+    justify-content: center;
+    gap: .875rem;
+    padding-right: 3rem; /* clear the minimise button */
+    padding-left: 3rem;
+  }
+  .frame:not(.ringing) > header > div:first-child { transform: scale(.6); margin: -18px; }
+  .frame:not(.ringing) > header > h2 { margin-top: 0; font-size: 1.25rem; }
+  .frame:not(.ringing) > header > div:last-child { margin-top: 0; }
+  .frame:not(.ringing) .actions { padding-block: .5rem .4rem; }
+}
+
+/* Phones with the Brief / Kiro tabs: minimize joins the tabs' top row instead of stacking under the Kiro tab. */
+@media (max-width: 699.98px) {
+  :global([data-panels]) .frame:not(.ringing) .minimize { top: -44px; right: 2px; z-index: 16; }
+}

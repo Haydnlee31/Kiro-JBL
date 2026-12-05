@@ -1,0 +1,13 @@
+{
+  "name": "kiro",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "contracts": "uv run python scripts/export_openapi.py && openapi-typescript packages/contracts/openapi.json -o packages/contracts/src/api.d.ts",
+    "dev:web": "pnpm --filter @kiro/web dev",
+    "test:e2e": "pnpm --filter @kiro/web exec playwright test"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.4.0"
+  }
+}

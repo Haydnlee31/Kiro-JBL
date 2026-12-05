@@ -1,0 +1,41 @@
+{
+  "apphosting": {
+    "backendId": "kiro-web",
+    "rootDir": "apps/web",
+    "ignore": [
+      "node_modules",
+      ".git",
+      "firebase-debug.log",
+      "firebase-debug.*.log",
+      ".next"
+    ]
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "hosting": {
+    "public": "apps/web/public",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "/v1/**",
+        "run": {
+          "serviceId": "kiro-api",
+          "region": "asia-southeast1"
+        }
+      },
+      {
+        "source": "/healthz",
+        "run": {
+          "serviceId": "kiro-api",
+          "region": "asia-southeast1"
+        }
+      }
+    ]
+  }
+}

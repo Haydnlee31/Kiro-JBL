@@ -1,0 +1,52 @@
+# Cloud Run service definition for Kiro API + Gemini Assist Worker (asia-southeast1 / Singapore)
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: kiro-api
+  labels:
+    cloud.googleapis.com/location: asia-southeast1
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "4"
+        run.googleapis.com/sessionAffinity: "true"
+    spec:
+      timeoutSeconds: 3600
+      containerConcurrency: 80
+      containers:
+        - image: gcr.io/PROJECT_ID/kiro-api:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: APP_ENV
+              value: production
+            - name: AI_MODE
+              value: live
+            - name: TTS_ENABLED
+              value: "true"
+            - name: DECISIONS_API_ENABLED
+              value: "true"
+            - name: GEMINI_ORCHESTRATOR_MODEL
+              value: gemini-4-neon
+            - name: GEMINI_TRANSLATION_MODEL
+              value: gemini-4-neon
+            - name: GEMINI_DRAFT_MODEL
+              value: gemini-4-neon
+            - name: GEMINI_COMPANION_MODEL
+              value: gemini-4-neon
+            - name: GEMINI_DECISION_MODEL
+              value: gemini-decision-1
+            - name: GEMINI_TRANSCRIPTION_MODEL
+              value: gemini-3.5-transcribe-live
+            - name: GEMINI_TTS_MODEL
+              value: gemini-3.8-flash-tts
+            - name: GEMINI_INTERPRETER_TTS_MODEL
+              value: gemini-3.8-flash-lite-tts
+            - name: DEMO_CONTROLS_ENABLED
+              value: "true"
+          resources:
+            limits:
+              cpu: "2"
+              memory: 2Gi

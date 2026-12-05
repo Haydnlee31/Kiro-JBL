@@ -1,0 +1,11 @@
+.git
+.venv
+.data
+.env
+**/node_modules
+apps
+packages
+fixtures
+tests
+**/__pycache__
+**/.next*

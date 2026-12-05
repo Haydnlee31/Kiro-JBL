@@ -1,0 +1,23 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next*/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+test-results/
+playwright-report/
+.DS_Store
+*.log
+.data/
+
+# Internal working documentation stays local (not published)
+/docs/
+/AGENTS.md
+/CLAUDE.md
+apps/web/AGENTS.md
+apps/web/CLAUDE.md
+fixtures/audio/README.md
+apps/web/screenshots/
