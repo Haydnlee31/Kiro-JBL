@@ -165,16 +165,20 @@ async def add_family_to_demo() -> None:
         await seed_family_example(db, tan, conversation, await now(db))
 
 
-async def seed_malay_patient(db: AsyncSession, nurse: User) -> None:
+async def seed_malay_patient(db: AsyncSession, nurse: User, doctor: User | None = None) -> Patient:
     patient = Patient(org_id=nurse.org_id, display_name="Puan Siti", preferred_language="ms", script="Latn")
     db.add(patient)
     await db.flush()
-    db.add_all([
+    rows = [
         User(org_id=nurse.org_id, email=ACCOUNTS["siti"], display_name=patient.display_name, role="patient",
              password_hash=hash_password(DEMO_PASSWORD), patient_id=patient.id, voice_gender="female"),
         StaffAssignment(staff_user_id=nurse.id, patient_id=patient.id),
         Conversation(org_id=nurse.org_id, patient_id=patient.id, assigned_staff_id=nurse.id, clinic_name="Kiro Clinic"),
-    ])
+    ]
+    if doctor is not None:
+        rows.append(StaffAssignment(staff_user_id=doctor.id, patient_id=patient.id))
+    db.add_all(rows)
+    return patient
 
 
 async def add_malay_to_demo() -> None:
@@ -193,41 +197,33 @@ async def seed() -> dict:
         org = Organization(name="Kiro Clinic")
         db.add(org)
         await db.flush()
-        lin = Patient(org_id=org.id, display_name="Mdm Lin", preferred_language="zh", script="Hans")
+        lin = Patient(org_id=org.id, display_name="Mdm Lim", preferred_language="zh", script="Hans")
         tan = Patient(org_id=org.id, display_name="Mr Tan", preferred_language="en", script="Latn")
-        lim = Patient(org_id=org.id, display_name="Mr Lim", preferred_language="zh", script="Hans")
-        db.add_all([lin, tan, lim])
+        db.add_all([lin, tan])
         await db.flush()
         pw = hash_password(DEMO_PASSWORD)
         u = {
-            "lin": User(org_id=org.id, email=ACCOUNTS["lin"], display_name="Mdm Lin", role="patient",
+            "lin": User(org_id=org.id, email=ACCOUNTS["lin"], display_name="Mdm Lim", role="patient",
                         password_hash=pw, patient_id=lin.id, ui_language="zh", voice_gender="female"),
             "tan": User(org_id=org.id, email=ACCOUNTS["tan"], display_name="Mr Tan", role="patient",
                         password_hash=pw, patient_id=tan.id, voice_gender="male"),
-            "lim": User(org_id=org.id, email=ACCOUNTS["lim"], display_name="Mr Lim", role="patient",
-                        password_hash=pw, patient_id=lim.id, ui_language="zh", voice_gender="male"),
             "aisha": User(org_id=org.id, email=ACCOUNTS["aisha"], display_name="Nurse Aisha", role="nurse", password_hash=pw,
                           voice_gender="female"),
-            "ben": User(org_id=org.id, email=ACCOUNTS["ben"], display_name="Nurse Ben", role="nurse", password_hash=pw,
-                        voice_gender="male"),
             "chen": User(org_id=org.id, email=ACCOUNTS["chen"], display_name="Dr Chen", role="doctor", password_hash=pw,
-                         voice_gender="female"),
+                         voice_gender="male"),
         }
         db.add_all(u.values())
         await db.flush()
-        # Aisha: Lin and Lim (Mandarin, female/male voices). Ben: Tan only. Dr Chen: Lin and Tan (multi-patient staff
-        # without cross-leaks).
+        # Both Nurse Aisha and Dr Chen are assigned to all 3 demo patients: Mdm Lim (zh), Mr Tan (en), Puan Siti (ms).
         db.add_all([
             StaffAssignment(staff_user_id=u["aisha"].id, patient_id=lin.id),
-            StaffAssignment(staff_user_id=u["aisha"].id, patient_id=lim.id),
-            StaffAssignment(staff_user_id=u["ben"].id, patient_id=tan.id),
+            StaffAssignment(staff_user_id=u["aisha"].id, patient_id=tan.id),
             StaffAssignment(staff_user_id=u["chen"].id, patient_id=lin.id),
             StaffAssignment(staff_user_id=u["chen"].id, patient_id=tan.id),
         ])
         c_lin = Conversation(org_id=org.id, patient_id=lin.id, assigned_staff_id=u["aisha"].id, clinic_name="Kiro Clinic")
-        c_tan = Conversation(org_id=org.id, patient_id=tan.id, assigned_staff_id=u["ben"].id, clinic_name="Kiro Clinic")
-        c_lim = Conversation(org_id=org.id, patient_id=lim.id, assigned_staff_id=u["aisha"].id, clinic_name="Kiro Clinic")
-        db.add_all([c_lin, c_tan, c_lim])
+        c_tan = Conversation(org_id=org.id, patient_id=tan.id, assigned_staff_id=u["aisha"].id, clinic_name="Kiro Clinic")
+        db.add_all([c_lin, c_tan])
         await db.flush()
 
         today = t.astimezone(TZ).date()
@@ -289,15 +285,11 @@ async def seed() -> dict:
         db.add_all([
             ChatMessage(conversation_id=c_lin.id, sender_user_id=u["aisha"].id, sender_role="nurse", origin="human",
                         text="Hello, I'm Nurse Aisha from Kiro Clinic. You can message or call me here.", language="en"),
-            ChatMessage(conversation_id=c_tan.id, sender_user_id=u["ben"].id, sender_role="nurse", origin="human",
-                        text="Hi, this is Nurse Ben. Message or call any time during clinic hours.", language="en"),
-            ChatMessage(conversation_id=c_lim.id, sender_user_id=u["aisha"].id, sender_role="nurse", origin="human",
-                        text="Hello Mr Lim, I'm Nurse Aisha from Kiro Clinic. You can message or call me here.",
-                        language="en", created_at=t - timedelta(hours=1)),  # Mdm Lin stays first in Aisha's inbox
+            ChatMessage(conversation_id=c_tan.id, sender_user_id=u["aisha"].id, sender_role="nurse", origin="human",
+                        text="Hello Mr Tan, I'm Nurse Aisha from Kiro Clinic. Message or call any time.", language="en"),
         ])
-        await seed_malay_patient(db, u["aisha"])
-        await seed_family_example(db, u["tan"], c_tan, t)
-        return {"lin_conversation": str(c_lin.id), "tan_conversation": str(c_tan.id), "lim_conversation": str(c_lim.id)}
+        await seed_malay_patient(db, u["aisha"], u["chen"])
+        return {"lin_conversation": str(c_lin.id), "tan_conversation": str(c_tan.id)}
 
 
 async def is_empty() -> bool:

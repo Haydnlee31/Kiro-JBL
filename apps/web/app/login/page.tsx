@@ -1,26 +1,21 @@
 "use client";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ArrowRight } from "lucide-react";
-import type { ApiSchema } from "@kiro/contracts";
-import { api, ApiError, request, setCsrfToken } from "@/lib/api";
+import { api, ApiError, setCsrfToken } from "@/lib/api";
 import { homeForRole } from "@/lib/session";
 import { KiroAvatar } from "@/components/brand/KiroAvatar";
 import { KiroLogo } from "@/components/brand/Logo";
 import { Avatar, Button, Field, Input, Notice, Spinner } from "@/components/ui";
 
-// Quick sign-in for the seeded accounts. The server decides each account's role; this list only fills the form.
+// Quick sign-in for the 5 demo accounts. The server decides each account's role; this list only fills the form.
 const QUICK_ACCOUNTS = [
-  { email: "patient.lin@demo.kiro", name: "Mdm Lin", hint: "Patient · 中文" },
+  { email: "patient.lin@demo.kiro", name: "Mdm Lim", hint: "Patient · 中文 (Mandarin)" },
   { email: "patient.tan@demo.kiro", name: "Mr Tan", hint: "Patient · English" },
-  { email: "patient.lim@demo.kiro", name: "Mr Lim", hint: "Patient · 中文" },
   { email: "patient.siti@demo.kiro", name: "Puan Siti", hint: "Patient · Bahasa Melayu" },
-  { email: "nurse.aisha@demo.kiro", name: "Nurse Aisha", hint: "Nurse" },
-  { email: "nurse.ben@demo.kiro", name: "Nurse Ben", hint: "Nurse" },
-  { email: "doctor.chen@demo.kiro", name: "Dr Chen", hint: "Doctor" },
+  { email: "nurse.aisha@demo.kiro", name: "Nurse Aisha", hint: "Nurse · English" },
+  { email: "doctor.chen@demo.kiro", name: "Dr Chen", hint: "Doctor · English" },
 ];
-const CAREGIVER_ACCOUNT = { email: "caregiver.mei@demo.kiro", name: "Mei Tan", hint: "Family caregiver" };
 const QUICK_PASSWORD = "kiro-demo";
 
 export default function LoginPage() {
@@ -29,16 +24,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const [hasFamilyExample, setHasFamilyExample] = useState(false);
-  useEffect(() => {
-    let current = true;
-    void request<ApiSchema<"DemoSignInOptions">>("GET", "/v1/auth/demo-options")
-      .then((options) => { if (current) setHasFamilyExample(options.family_example); })
-      .catch(() => {});
-    return () => { current = false; };
-  }, []);
-  const accounts = hasFamilyExample ? [...QUICK_ACCOUNTS, CAREGIVER_ACCOUNT] : QUICK_ACCOUNTS;
+  const accounts = QUICK_ACCOUNTS;
 
   async function signIn(e: string, p: string, key: string) {
     setBusy(key);
@@ -104,8 +90,6 @@ export default function LoginPage() {
               Sign in
             </Button>
           </form>
-
-          <Link href="/caregiver/signup" className="mt-4 block py-2 text-center text-[15px] font-medium text-accent-ink underline underline-offset-4">Create a family caregiver account</Link>
 
           <div className="mt-10">
             <div className="mb-3 flex items-center gap-3 text-caption text-muted">
