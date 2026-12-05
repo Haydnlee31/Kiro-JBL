@@ -3,8 +3,6 @@
 .data
 .env
 **/node_modules
-apps
-packages
 fixtures
 tests
 **/__pycache__
