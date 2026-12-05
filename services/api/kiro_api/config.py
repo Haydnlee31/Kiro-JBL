@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     gemini_draft_model: str = "gemini-4-neon"
     gemini_companion_model: str = "gemini-4-neon"
     gemini_translation_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
-    gemini_orchestrator_thinking_level: Literal["minimal", "low", "medium", "high"] = "medium"
+    gemini_orchestrator_thinking_level: Literal["minimal", "low", "medium", "high"] = "low"
 
     # Gemini Decisions API (v1beta, 0 output tokens) for fast intent gating & clinical risk triage
     decisions_api_enabled: bool = True
@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     reconnect_grace_s: int = 30
     reminder_catchup_minutes: int = 15
     max_ai_streams: int = 8
-    ai_timeout_s: float = 30.0
+    ai_timeout_s: float = 45.0
     outbox_max_attempts: int = 5
     session_ttl_hours: int = 12
     media_token_ttl_s: int = 600
