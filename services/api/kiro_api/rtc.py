@@ -33,7 +33,7 @@ from .domain import companion as C
 from .domain import transcripts as T
 from .domain.calls import on_participant
 from .languages import ASR_LANGUAGE_CODES, text_language
-from .models import Call, CompanionSession, User
+from .models import Call, CompanionSession, Translation, User
 from .serial import interpreter_active_for
 
 log = logging.getLogger("kiro.rtc")
@@ -314,37 +314,58 @@ async def ws_call_assist(ws: WebSocket, call_id: uuid.UUID, token: str = ""):
     end_ms = s.vad_patient_end_silence_ms if role == "patient" else s.vad_staff_end_silence_ms
     vad = EnergyVAD(VADConfig(end_silence_ms=end_ms, pause_ms=0))
     seg_by_key: dict[str, uuid.UUID] = {}
+    current_key: str | None = None
     asr = None
+    provider_name = "gemini-live" if s.live_ai_configured else "mock"
+    consent_cached = False
+    consent_checked_at = 0.0
 
     async def _both_consented() -> bool:
+        nonlocal consent_cached, consent_checked_at
+        now_t = time.monotonic()
+        if now_t - consent_checked_at < 1.0:
+            return consent_cached
         async with session_scope() as db:
             c = await db.get(Call, call_id)
-            return bool(c and c.patient_consent and c.staff_consent and c.status in ("accepted", "active", "reconnecting"))
+            consent_cached = bool(
+                c and c.patient_consent and c.staff_consent and c.status in ("accepted", "active", "reconnecting")
+            )
+        consent_checked_at = now_t
+        return consent_cached
 
     async def _on_partial(key: str, text: str) -> None:
         seg_id = seg_by_key.get(key)
         if seg_id is None:
             return
         try:
-            async with session_scope() as db:
-                await T.update_partial(db, seg_id, text)
-                await db.commit()
+            await T.update_partial(seg_id, text)
         except Exception:
-            pass
+            log.exception("assist partial update failed")
 
     async def _on_final(key: str, text: str, provider_item_id: str | None) -> None:
         seg_id = seg_by_key.pop(key, None)
-        if seg_id is None or not text.strip():
+        if seg_id is None:
             return
         try:
-            async with session_scope() as db:
-                seg = await T.finalize_segment(db, seg_id, text.strip(), provider_item_id=provider_item_id)
-                await db.commit()
-            if seg is None:
+            finalized = await T.finalize_segment(seg_id, text.strip(), provider_item_id=provider_item_id)
+            if not finalized:
                 return
-            tr = await T.translate_segment(seg.id)
-            if tr and tr.translated_text:
-                await rtc_hub.play_interpreter_for_call(call_id, user_id, tr.translated_text, listener_lang)
+
+            async def _on_translation_ready() -> None:
+                async with session_scope() as db:
+                    tr = (
+                        await db.execute(
+                            select(Translation).where(
+                                Translation.source_kind == "segment",
+                                Translation.source_id == seg_id,
+                                Translation.target_language == listener_lang,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                if tr and tr.status == "ready" and tr.text:
+                    await rtc_hub.play_interpreter_for_call(call_id, user_id, tr.text, listener_lang)
+
+            await T.translate_segment(seg_id, on_ready=_on_translation_ready)
         except Exception:
             log.exception("assist final handling failed")
 
@@ -352,11 +373,9 @@ async def ws_call_assist(ws: WebSocket, call_id: uuid.UUID, token: str = ""):
         seg_id = seg_by_key.pop(key, None)
         if seg_id is not None:
             try:
-                async with session_scope() as db:
-                    await T.fail_segment(db, seg_id, reason)
-                    await db.commit()
+                await T.fail_segment(seg_id, reason)
             except Exception:
-                pass
+                log.exception("assist fail segment failed")
 
     if s.live_ai_configured:
         asr = GeminiLiveASR(
@@ -424,16 +443,29 @@ async def ws_call_assist(ws: WebSocket, call_id: uuid.UUID, token: str = ""):
             for ev in events:
                 if ev.kind == "start":
                     key = str(uuid.uuid4())
-                    async with session_scope() as db:
-                        seg = await T.create_partial(db, call_id, user_id, role, speaker_lang)
-                        await db.commit()
-                        seg_by_key[key] = seg.id
-                    await asr.begin(key)
+                    try:
+                        seg_id = await T.open_segment(call_id, user_id, role, None, speaker_lang, provider_name)
+                    except Exception:
+                        log.exception("assist open_segment failed")
+                        seg_id = None
+                    if seg_id is not None:
+                        current_key = key
+                        seg_by_key[key] = seg_id
+                        await asr.begin(key)
                 elif ev.kind == "audio" and ev.pcm:
                     await asr.append(ev.pcm)
                 elif ev.kind == "end":
+                    current_key = None
                     await asr.commit()
                 elif ev.kind == "discard":
+                    if current_key is not None:
+                        discarded_id = seg_by_key.pop(current_key, None)
+                        current_key = None
+                        if discarded_id is not None:
+                            try:
+                                await T.finalize_segment(discarded_id, "")
+                            except Exception:
+                                pass
                     await asr.discard()
     except WebSocketDisconnect:
         pass

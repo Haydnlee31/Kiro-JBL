@@ -54,15 +54,37 @@ class Hub:
         self.conns: set[Conn] = set()
         self._pg: asyncpg.Connection | None = None
         self._task: asyncio.Task | None = None
+        self._listen_task: asyncio.Task | None = None
         self._notify_q: asyncio.Queue[str] = asyncio.Queue()
 
     async def start(self) -> None:
-        dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-        self._pg = await asyncpg.connect(dsn)
-        await self._pg.add_listener(EVENT_CHANNEL, lambda *a: self._notify_q.put_nowait(a[3]))
         self._task = asyncio.create_task(self._pump())
+        dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
+        try:
+            self._pg = await asyncpg.connect(dsn)
+            await self._pg.add_listener(EVENT_CHANNEL, lambda *a: self._notify_q.put_nowait(a[3]))
+        except Exception as e:
+            log.warning("PG LISTEN initial connect deferred (%s); retrying in background", type(e).__name__)
+            self._listen_task = asyncio.create_task(self._retry_listener(dsn))
+
+    async def _retry_listener(self, dsn: str) -> None:
+        delay = 2.0
+        while True:
+            await asyncio.sleep(delay)
+            try:
+                self._pg = await asyncpg.connect(dsn)
+                await self._pg.add_listener(EVENT_CHANNEL, lambda *a: self._notify_q.put_nowait(a[3]))
+                log.info("PG LISTEN connected")
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("PG LISTEN retry failed (%s); next in %.0fs", type(e).__name__, delay)
+                delay = min(delay * 1.5, 15.0)
 
     async def stop(self) -> None:
+        if self._listen_task:
+            self._listen_task.cancel()
         if self._task:
             self._task.cancel()
         if self._pg:

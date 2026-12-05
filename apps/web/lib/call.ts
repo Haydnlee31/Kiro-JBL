@@ -10,18 +10,9 @@
  *   listener's own WebSocket and plays via Web Audio API while ducking the remote human's `<audio>` element.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  addDoc,
-  collection,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  where,
-  type Unsubscribe,
-} from "firebase/firestore";
 import type { Call } from "@kiro/contracts";
 import { api } from "./api";
-import { getFirestoreDb, getIceServers, isFirebaseSignalingConfigured } from "./firebase";
+import { getIceServers } from "./firebase";
 import { PcmPlayer, startMicPcmStream, type MicStreamer } from "./pcm";
 import { TERMINAL_CALL } from "./store";
 
@@ -125,7 +116,6 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const sigWsRef = useRef<WebSocket | null>(null);
   const assistWsRef = useRef<WebSocket | null>(null);
-  const firestoreUnsubRef = useRef<Unsubscribe | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const micStreamerRef = useRef<MicStreamer | null>(null);
   const kiroPlayerRef = useRef<PcmPlayer | null>(null);
@@ -225,8 +215,6 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
 
   const teardown = useCallback(async () => {
     activeCallRef.current = null;
-    firestoreUnsubRef.current?.();
-    firestoreUnsubRef.current = null;
     micStreamerRef.current?.stop();
     micStreamerRef.current = null;
     if (localStreamRef.current) {
@@ -313,6 +301,8 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
         pcRef.current = pc;
         if (stream) {
           for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
+        } else {
+          pc.addTransceiver("audio", { direction: "recvonly" });
         }
 
         pc.ontrack = (ev) => {
@@ -322,6 +312,7 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           if (!el) {
             el = document.createElement("audio");
             el.autoplay = true;
+            (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
             el.setAttribute("data-participant", "remote-human");
             audioHost.current?.appendChild(el);
             remoteAudioElRef.current = el;
@@ -351,28 +342,30 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           else if (st === "failed") setMediaState("failed");
         };
 
-        // Helper to send signaling payloads either via Firestore or WebSocket relay
-        const useFirestore = isFirebaseSignalingConfigured();
-        const db = useFirestore ? getFirestoreDb() : null;
+        // Reliable WebSocket signaling relay (HMAC-authenticated, zero Firestore auth mismatch)
         const wsBase = tok.url.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://").replace(/\/$/, "");
         const sigWs = new WebSocket(`${wsBase}/v1/ws/rtc/${encodeURIComponent(tok.room)}?token=${encodeURIComponent(tok.token)}`);
         sigWsRef.current = sigWs;
 
-        const sendSignal = async (payload: Record<string, unknown>) => {
-          if (db) {
-            try {
-              await addDoc(collection(db, "rtc_rooms", tok.room, "signals"), {
-                ...payload,
-                from: tok.identity,
-                createdAt: serverTimestamp(),
-              });
-              return;
-            } catch {
-              /* fall through to WebSocket relay */
-            }
-          }
+        const signalOutbox: string[] = [];
+        const sendSignal = (payload: Record<string, unknown>) => {
+          const raw = JSON.stringify(payload);
           if (sigWs.readyState === WebSocket.OPEN) {
-            sigWs.send(JSON.stringify(payload));
+            sigWs.send(raw);
+          } else if (sigWs.readyState === WebSocket.CONNECTING) {
+            signalOutbox.push(raw);
+          }
+        };
+
+        const pendingIce: RTCIceCandidateInit[] = [];
+        const flushPendingIce = async () => {
+          while (pendingIce.length > 0 && pc.remoteDescription) {
+            const cand = pendingIce.shift()!;
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(cand));
+            } catch {
+              /* ignore late or duplicate ICE candidate */
+            }
           }
         };
 
@@ -380,16 +373,28 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           if (cancelled || !pcRef.current || msg.from === tok.identity) return;
           try {
             if (msg.type === "offer" && msg.sdp) {
+              // Polite-peer glare resolution so simultaneous offers never deadlock.
+              const polite = tok.identity < (msg.from || "");
+              if (pc.signalingState !== "stable") {
+                if (!polite) return;
+                await pc.setLocalDescription({ type: "rollback" });
+              }
               await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+              await flushPendingIce();
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
-              await sendSignal({ type: "answer", sdp: pc.localDescription?.toJSON() });
+              sendSignal({ type: "answer", sdp: pc.localDescription?.toJSON() });
             } else if (msg.type === "answer" && msg.sdp) {
               if (pc.signalingState === "have-local-offer") {
                 await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+                await flushPendingIce();
               }
             } else if (msg.type === "ice" && msg.candidate) {
-              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+              if (!pc.remoteDescription) {
+                pendingIce.push(msg.candidate);
+              } else {
+                await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+              }
             }
           } catch {
             /* ignore glare or late ICE */
@@ -397,28 +402,13 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
         };
 
         pc.onicecandidate = (ev) => {
-          if (ev.candidate) void sendSignal({ type: "ice", candidate: ev.candidate.toJSON() });
+          if (ev.candidate) sendSignal({ type: "ice", candidate: ev.candidate.toJSON() });
         };
 
-        if (db) {
-          const seen = new Set<string>();
-          const q = query(collection(db, "rtc_rooms", tok.room, "signals"), where("from", "!=", tok.identity));
-          firestoreUnsubRef.current = onSnapshot(
-            q,
-            (snap) => {
-              snap.docChanges().forEach((chg) => {
-                if (chg.type !== "added" || seen.has(chg.doc.id)) return;
-                seen.add(chg.doc.id);
-                void handleSignal(chg.doc.data() as Record<string, unknown>);
-              });
-            },
-            () => {
-              /* Firestore rules or offline: WebSocket signaling relay remains active */
-            },
-          );
-        }
-
         sigWs.onopen = () => {
+          while (signalOutbox.length > 0 && sigWs.readyState === WebSocket.OPEN) {
+            sigWs.send(signalOutbox.shift()!);
+          }
           if (!cancelled) setMediaState("connected");
         };
         sigWs.onmessage = (ev) => {
@@ -437,7 +427,7 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
                 void (async () => {
                   const offer = await pc.createOffer();
                   await pc.setLocalDescription(offer);
-                  await sendSignal({ type: "offer", sdp: pc.localDescription?.toJSON() });
+                  sendSignal({ type: "offer", sdp: pc.localDescription?.toJSON() });
                 })().catch(() => {});
               }
             } else if (msg.type === "peer_joined" && msg.identity) {

@@ -21,7 +21,12 @@ def do_run(conn):
 
 
 async def run_online():
-    eng = create_async_engine(url())
+    u = url()
+    connect_args = {}
+    if "pooler.supabase.com" in u:
+        u = u.replace(":5432/", ":6543/")
+        connect_args = {"statement_cache_size": 0, "prepared_statement_cache_size": 0}
+    eng = create_async_engine(u, connect_args=connect_args)
     async with eng.connect() as conn:
         await conn.run_sync(do_run)
     await eng.dispose()

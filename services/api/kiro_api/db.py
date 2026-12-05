@@ -14,7 +14,20 @@ _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 def engine() -> AsyncEngine:
     global _engine, _sessionmaker
     if _engine is None:
-        _engine = create_async_engine(get_settings().database_url, pool_size=10, max_overflow=20, pool_pre_ping=True)
+        url = get_settings().database_url
+        connect_args: dict = {}
+        # Supabase's Session pooler (:5432) caps at 15 clients; use Transaction pooler (:6543) for SQLAlchemy.
+        if "pooler.supabase.com" in url:
+            url = url.replace(":5432/", ":6543/")
+            connect_args = {"statement_cache_size": 0, "prepared_statement_cache_size": 0}
+        _engine = create_async_engine(
+            url,
+            pool_size=2,
+            max_overflow=3,
+            pool_pre_ping=True,
+            pool_recycle=300,
+            connect_args=connect_args,
+        )
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine
 
