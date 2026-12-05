@@ -334,12 +334,27 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           }
         };
 
-        pc.onconnectionstatechange = () => {
+        const updatePcState = () => {
           if (cancelled || pcRef.current !== pc) return;
           const st = pc.connectionState;
-          if (st === "connected") setMediaState("connected");
-          else if (st === "disconnected") setMediaState("reconnecting");
-          else if (st === "failed") setMediaState("failed");
+          const ice = pc.iceConnectionState;
+          if (st === "connected" || ice === "connected" || ice === "completed") {
+            setMediaState("connected");
+            setMediaError(null);
+          } else if (st === "disconnected" || ice === "disconnected") {
+            setMediaState("reconnecting");
+          } else if (st === "failed" || ice === "failed") {
+            setMediaState("failed");
+            setMediaError("Direct audio blocked by this Wi-Fi network (client isolation / strict firewall). Try mobile hotspot or another network.");
+          }
+        };
+        pc.onconnectionstatechange = updatePcState;
+        pc.oniceconnectionstatechange = () => {
+          if (cancelled || pcRef.current !== pc) return;
+          if (pc.iceConnectionState === "failed" && typeof pc.restartIce === "function") {
+            pc.restartIce();
+          }
+          updatePcState();
         };
 
         // Reliable WebSocket signaling relay (HMAC-authenticated, zero Firestore auth mismatch)
@@ -369,6 +384,22 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           }
         };
 
+        let signalChain: Promise<void> = Promise.resolve();
+        const enqueueSignal = (fn: () => Promise<void>) => {
+          signalChain = signalChain.then(fn).catch(() => {});
+        };
+
+        const maybeSendOffer = (peerIdentity: string) => {
+          // Deterministic offerer: lexicographically greater identity initiates when stable, avoiding glare and simultaneous-join deadlocks.
+          if (tok.identity <= peerIdentity) return;
+          enqueueSignal(async () => {
+            if (cancelled || pcRef.current !== pc || pc.signalingState !== "stable" || pc.remoteDescription) return;
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            sendSignal({ type: "offer", to: peerIdentity, sdp: pc.localDescription?.toJSON() });
+          });
+        };
+
         const handleSignal = async (msg: { type?: string; from?: string; sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) => {
           if (cancelled || !pcRef.current || msg.from === tok.identity) return;
           try {
@@ -383,7 +414,7 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
               await flushPendingIce();
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
-              sendSignal({ type: "answer", sdp: pc.localDescription?.toJSON() });
+              sendSignal({ type: "answer", to: msg.from, sdp: pc.localDescription?.toJSON() });
             } else if (msg.type === "answer" && msg.sdp) {
               if (pc.signalingState === "have-local-offer") {
                 await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
@@ -409,7 +440,6 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           while (signalOutbox.length > 0 && sigWs.readyState === WebSocket.OPEN) {
             sigWs.send(signalOutbox.shift()!);
           }
-          if (!cancelled) setMediaState("connected");
         };
         sigWs.onmessage = (ev) => {
           if (cancelled) return;
@@ -419,27 +449,21 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
               for (const p of msg.peers) {
                 if (p.identity && !isHiddenParticipant(p.identity)) {
                   remotePeersRef.current.set(p.identity, p.name || p.identity);
+                  maybeSendOffer(p.identity);
                 }
               }
               setRemoteNames(Array.from(remotePeersRef.current.values()));
-              // Joiner initiates the WebRTC offer when a peer is already in the room
-              if (msg.peers.length > 0) {
-                void (async () => {
-                  const offer = await pc.createOffer();
-                  await pc.setLocalDescription(offer);
-                  sendSignal({ type: "offer", sdp: pc.localDescription?.toJSON() });
-                })().catch(() => {});
-              }
             } else if (msg.type === "peer_joined" && msg.identity) {
               if (!isHiddenParticipant(msg.identity)) {
                 remotePeersRef.current.set(msg.identity, msg.name || msg.identity);
                 setRemoteNames(Array.from(remotePeersRef.current.values()));
+                maybeSendOffer(msg.identity);
               }
             } else if (msg.type === "peer_left" && msg.identity) {
               remotePeersRef.current.delete(msg.identity);
               setRemoteNames(Array.from(remotePeersRef.current.values()));
             } else {
-              void handleSignal(msg);
+              enqueueSignal(() => handleSignal(msg));
             }
           } catch {
             /* ignore malformed */
