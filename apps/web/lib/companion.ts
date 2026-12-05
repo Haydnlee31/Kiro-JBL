@@ -22,6 +22,7 @@ export interface CompanionVoice {
   micError: string | null;
   error: string | null;
   toggleMute: () => void;
+  commitTurn: () => void;
   leave: () => void;
   unlock: () => void;
   retry: () => void;
@@ -245,8 +246,16 @@ export function useCompanionVoice(sessionId: string | null, enabled: boolean, me
     setPlaybackBlocked(false);
   }, []);
 
+  const commitTurn = useCallback(() => {
+    playerRef.current?.unlock();
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "commit_turn" }));
+    }
+  }, []);
+
   const leave = useCallback(() => void teardown().then(() => setState("idle")), [teardown]);
   const retry = useCallback(() => setGeneration((v) => v + 1), []);
 
-  return { state, agentAudio, micReady, playbackBlocked, muted, micError, error, toggleMute, leave, unlock, retry, levels, spectrum };
+  return { state, agentAudio, micReady, playbackBlocked, muted, micError, error, toggleMute, commitTurn, leave, unlock, retry, levels, spectrum };
 }

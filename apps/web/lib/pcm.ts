@@ -157,3 +157,47 @@ export class PcmPlayer {
     void this.ctx.close().catch(() => {});
   }
 }
+
+/**
+ * Encode 24 kHz mono 16-bit PCM Int16Array chunks into a standard RIFF WAV Blob (recommended by Gemini Voice Replication).
+ */
+export function encodeWav24k(chunks: Int16Array[], sampleRate = PCM_SAMPLE_RATE): Blob {
+  let totalSamples = 0;
+  for (const c of chunks) totalSamples += c.length;
+  const dataBytes = totalSamples * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataBytes, true);
+  let offset = 44;
+  for (const c of chunks) {
+    for (let i = 0; i < c.length; i++, offset += 2) {
+      view.setInt16(offset, c[i], true);
+    }
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const arr = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < arr.length; i += step) {
+    bin += String.fromCharCode(...arr.subarray(i, i + step));
+  }
+  return btoa(bin);
+}

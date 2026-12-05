@@ -238,6 +238,128 @@
         }
       }
     },
+    "/v1/me/voice": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get My Voice",
+        "operationId": "get_my_voice_v1_me_voice_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyVoiceOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Delete My Voice",
+        "operationId": "delete_my_voice_v1_me_voice_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyVoiceOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/voice/replicate": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Replicate My Voice",
+        "description": "Clone the signed-in user's own voice via Gemini Voice Replication for cross-lingual live call translation.",
+        "operationId": "replicate_my_voice_v1_me_voice_replicate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplicateVoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyVoiceOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/voice/preview": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Preview My Voice",
+        "operationId": "preview_my_voice_v1_me_voice_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewVoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "audio/wav": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations": {
       "get": {
         "tags": [
@@ -8478,6 +8600,35 @@
         ],
         "title": "MessagePage"
       },
+      "MyVoiceOut": {
+        "properties": {
+          "has_voice": {
+            "type": "boolean",
+            "title": "Has Voice"
+          },
+          "voice_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Id"
+          },
+          "live_available": {
+            "type": "boolean",
+            "title": "Live Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "has_voice",
+          "live_available"
+        ],
+        "title": "MyVoiceOut"
+      },
       "NudgeCreatedPayload": {
         "properties": {
           "nudge": {
@@ -8971,6 +9122,26 @@
         "type": "object",
         "title": "PreviewLanguage"
       },
+      "PreviewVoiceRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "default": "en"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "PreviewVoiceRequest"
+      },
       "ReadbackOut": {
         "properties": {
           "id": {
@@ -9435,6 +9606,26 @@
           "reminder"
         ],
         "title": "ReminderUpdatedPayload"
+      },
+      "ReplicateVoiceRequest": {
+        "properties": {
+          "source_audio_b64": {
+            "type": "string",
+            "minLength": 100,
+            "title": "Source Audio B64"
+          },
+          "consent_audio_b64": {
+            "type": "string",
+            "minLength": 100,
+            "title": "Consent Audio B64"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_audio_b64",
+          "consent_audio_b64"
+        ],
+        "title": "ReplicateVoiceRequest"
       },
       "SegmentCorrectionRequest": {
         "properties": {

@@ -1,6 +1,6 @@
 "use client";
 // Staff keep their own consent, captions and interpreter controls while sharing the patient call design.
-import { Captions as CaptionsIcon, Mic, MicOff, Minimize2, PhoneOff, Phone, Volume1, Volume2, VolumeX } from "lucide-react";
+import { Captions as CaptionsIcon, Mic, MicOff, Minimize2, PhoneOff, Phone, SendHorizontal, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Call, TranscriptSegment } from "@kiro/contracts";
 import { api } from "@/lib/api";
@@ -313,6 +313,9 @@ export function LiveCall({
                 <RoundAction label={media.muted ? "Unmute" : "Mute"} tone={media.muted ? "on" : "plain"} pressed={media.muted}
                   onClick={media.toggleMute} disabled={media.mediaState !== "connected" || !!media.micError}
                   testId="mute" icon={media.muted ? <MicOff /> : <Mic />} extra={<span aria-hidden className={styles.micRing} />} />
+                {captionsOn && media.mediaState === "connected" && !media.muted && (
+                  <RoundAction label="Done speaking" tone="on" onClick={media.commitTurn} testId="done-speaking" icon={<SendHorizontal />} />
+                )}
                 {(ip.available || ip.enabled) && <RoundAction label="Hear Kiro" tone="plain" pressed={ip.enabled}
                   onClick={toggleInterpreter} disabled={ip.busy} testId="hear-kiro" className={styles.listen}
                   icon={<span aria-hidden className={styles.dot} />} />}

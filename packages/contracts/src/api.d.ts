@@ -146,6 +146,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/voice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get My Voice */
+        get: operations["get_my_voice_v1_me_voice_get"];
+        put?: never;
+        post?: never;
+        /** Delete My Voice */
+        delete: operations["delete_my_voice_v1_me_voice_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/voice/replicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replicate My Voice
+         * @description Clone the signed-in user's own voice via Gemini Voice Replication for cross-lingual live call translation.
+         */
+        post: operations["replicate_my_voice_v1_me_voice_replicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/voice/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview My Voice */
+        post: operations["preview_my_voice_v1_me_voice_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations": {
         parameters: {
             query?: never;
@@ -3244,6 +3299,15 @@ export interface components {
             /** Next Before */
             next_before: string | null;
         };
+        /** MyVoiceOut */
+        MyVoiceOut: {
+            /** Has Voice */
+            has_voice: boolean;
+            /** Voice Id */
+            voice_id?: string | null;
+            /** Live Available */
+            live_available: boolean;
+        };
         /** NudgeCreatedPayload */
         NudgeCreatedPayload: {
             nudge: components["schemas"]["NudgeOut"];
@@ -3441,6 +3505,16 @@ export interface components {
              * @enum {string}
              */
             language: "en" | "zh";
+        };
+        /** PreviewVoiceRequest */
+        PreviewVoiceRequest: {
+            /** Text */
+            text: string;
+            /**
+             * Language
+             * @default en
+             */
+            language: string;
         };
         /**
          * ReadbackOut
@@ -3653,6 +3727,13 @@ export interface components {
         /** ReminderUpdatedPayload */
         ReminderUpdatedPayload: {
             reminder: components["schemas"]["ReminderOut"];
+        };
+        /** ReplicateVoiceRequest */
+        ReplicateVoiceRequest: {
+            /** Source Audio B64 */
+            source_audio_b64: string;
+            /** Consent Audio B64 */
+            consent_audio_b64: string;
         };
         /** SegmentCorrectionRequest */
         SegmentCorrectionRequest: {
@@ -4299,6 +4380,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceStatus"];
+                };
+            };
+        };
+    };
+    get_my_voice_v1_me_voice_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVoiceOut"];
+                };
+            };
+        };
+    };
+    delete_my_voice_v1_me_voice_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVoiceOut"];
+                };
+            };
+        };
+    };
+    replicate_my_voice_v1_me_voice_replicate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplicateVoiceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_my_voice_v1_me_voice_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewVoiceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "audio/wav": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

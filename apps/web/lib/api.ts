@@ -53,6 +53,29 @@ export function setCsrfToken(t: string) {
   csrfToken = t;
 }
 
+export async function apiBlob(path: string, body?: unknown): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (csrfToken) headers["x-kiro-csrf"] = csrfToken;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const data = (await res.json()) as { error?: { message?: string } };
+      if (data?.error?.message) msg = data.error.message;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(res.status, "blob_error", msg);
+  }
+  return res.blob();
+}
+
 export const SESSION_CHANGE_KEY = "kiro.session-change";
 
 /** Other tabs share this HttpOnly cookie. Send a nonce, without an identity or credential. */

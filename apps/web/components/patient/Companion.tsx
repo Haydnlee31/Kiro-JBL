@@ -1,7 +1,7 @@
 "use client";
 // Kiro Companion (patient side). A separate, opt-in AI channel. Kiro is always shown as Kiro (the brand avatar), never
 // as a person or as staff. From every companion screen the patient reaches the human nurse in one tap.
-import { Bell, Check, Flame, Keyboard, Mic, MicOff, Phone, PhoneCall, PhoneOff, RotateCw, Settings2, ShieldAlert, Trash2 } from "lucide-react";
+import { Bell, Check, Flame, Keyboard, Mic, MicOff, Phone, PhoneCall, PhoneOff, RotateCw, SendHorizontal, Settings2, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { CheckIn, CompanionHome, CompanionMemory, CompanionSession, CompanionTurn, Nudge } from "@kiro/contracts";
 import { api, ApiError } from "@/lib/api";
@@ -579,6 +579,18 @@ export function CompanionScreen({
                   testId="companion-mute"
                 />
               ))}
+              {usingVoice && voice.state === "connected" && voice.micReady && !voice.muted && (
+                <RoundButton
+                  label={t("Done speaking", "说完了")}
+                  tone="on"
+                  onClick={() => {
+                    voice.unlock();
+                    voice.commitTurn();
+                  }}
+                  icon={<SendHorizontal aria-hidden />}
+                  testId="companion-done-speaking"
+                />
+              )}
               <RoundButton label={t("End", "结束")} tone="end" onClick={() => void end()} icon={<PhoneOff aria-hidden />} testId="companion-end" />
               {voiceWanted && <RoundButton label={typing ? t("Use voice","使用语音") : t("Type", "打字")} tone={typing ? "on" : "plain"} pressed={typing} onClick={() => setTyping((v) => !v)} icon={typing?<Mic aria-hidden/>:<Keyboard aria-hidden />} testId="companion-type-toggle" />}
             </div>

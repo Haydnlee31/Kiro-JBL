@@ -2,7 +2,7 @@
 // Patient call screen: calm, dark, full screen. The patient always talks to a human nurse; the nurse is the centre of
 // the screen and glows with their voice. Kiro sits small between them: it shows captions after both people opt in and, if the patient turns on "Listen to Kiro", reads the nurse's translated words into the
 // patient's own ear. Kiro offers that gently when the two speak different languages.
-import { Captions as CaptionsIcon, Check, MessageSquareText, Mic, MicOff, Phone, PhoneCall, PhoneOff, Volume1, Volume2, VolumeX } from "lucide-react";
+import { Captions as CaptionsIcon, Check, MessageSquareText, Mic, MicOff, Phone, PhoneCall, PhoneOff, SendHorizontal, Volume1, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Call, TranscriptSegment } from "@kiro/contracts";
 import { api } from "@/lib/api";
@@ -391,6 +391,15 @@ function LiveBody(p: CallScreenProps & { captionsOn: boolean }) {
           icon={media.muted ? <MicOff /> : <Mic />}
           extra={<span aria-hidden className={styles.micRing} />}
         />
+        {myConsent && otherConsent && media.mediaState === "connected" && !media.muted && (
+          <RoundAction
+            label={t("Done speaking", "说完了")}
+            tone="on"
+            onClick={media.commitTurn}
+            testId="done-speaking"
+            icon={<SendHorizontal />}
+          />
+        )}
         {it.available && (
           <RoundAction
             label={t("Listen to Kiro", "听 Kiro 说")}

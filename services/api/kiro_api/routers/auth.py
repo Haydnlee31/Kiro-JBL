@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas as S
-from ..ai.adapters import text_ai
+from ..ai.adapters import AIUnavailable, text_ai
+from ..ai.voice import create_replicated_voice, delete_replicated_voice, preview_replicated_voice
 from ..auth import SESSION_COOKIE, Actor, create_session, current_actor, mint_ws_ticket
 from ..config import get_settings
 from ..core import AppError, audit, clock_info, get_state, hash_password, sha256, verify_password
@@ -163,3 +166,83 @@ def _latency() -> dict | None:
         return summary()
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------- personal Gemini Voice Replication
+
+
+class ReplicateVoiceRequest(BaseModel):
+    source_audio_b64: str = Field(..., min_length=100)
+    consent_audio_b64: str = Field(..., min_length=100)
+
+
+class PreviewVoiceRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=300)
+    language: str = "en"
+
+
+class MyVoiceOut(BaseModel):
+    has_voice: bool
+    voice_id: str | None = None
+    live_available: bool
+
+
+@router.get("/me/voice", response_model=MyVoiceOut)
+async def get_my_voice(actor: CurrentActor) -> MyVoiceOut:
+    s = get_settings()
+    vid = actor.user.replicated_voice_id
+    return MyVoiceOut(has_voice=bool(vid), voice_id=vid, live_available=s.live_ai_configured)
+
+
+@router.post("/me/voice/replicate", response_model=MyVoiceOut)
+async def replicate_my_voice(req: ReplicateVoiceRequest, actor: CurrentActor, db: Database) -> MyVoiceOut:
+    """Clone the signed-in user's own voice via Gemini Voice Replication for cross-lingual live call translation."""
+    s = get_settings()
+    try:
+        src = base64.b64decode(req.source_audio_b64)
+        con = base64.b64decode(req.consent_audio_b64)
+    except Exception as e:
+        raise AppError(422, "invalid_audio", "Audio recordings must be valid base64 WAV data.") from e
+    if len(src) < 4000 or len(con) < 4000:
+        raise AppError(422, "audio_too_short", "Please record clear reference and consent audio clips.")
+    if len(src) > 15_000_000 or len(con) > 10_000_000:
+        raise AppError(422, "audio_too_large", "Audio clip is too large (keep reference under 30 seconds).")
+
+    user = (await db.execute(select(User).where(User.id == actor.id).with_for_update())).scalar_one()
+    old_vid = user.replicated_voice_id
+    try:
+        new_vid = await create_replicated_voice(src, con, f"Kiro {user.display_name}", s)
+    except AIUnavailable as e:
+        raise AppError(503, "voice_replication_failed", str(e)) from e
+
+    user.replicated_voice_id = new_vid
+    await audit(db, actor.id, "user.voice.replicate", "user", actor.id)
+    await db.commit()
+    if old_vid and old_vid != new_vid:
+        await delete_replicated_voice(old_vid, s)
+    return MyVoiceOut(has_voice=True, voice_id=new_vid, live_available=s.live_ai_configured)
+
+
+@router.post("/me/voice/preview", responses={200: {"content": {"audio/wav": {}}}})
+async def preview_my_voice(req: PreviewVoiceRequest, actor: CurrentActor) -> Response:
+    vid = actor.user.replicated_voice_id
+    if not vid:
+        raise AppError(404, "no_replicated_voice", "Record your voice first before previewing.")
+    try:
+        wav = await preview_replicated_voice(vid, req.text, req.language, get_settings())
+    except AIUnavailable as e:
+        raise AppError(503, "voice_preview_failed", str(e)) from e
+    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "private, no-store"})
+
+
+@router.delete("/me/voice", response_model=MyVoiceOut)
+async def delete_my_voice(actor: CurrentActor, db: Database) -> MyVoiceOut:
+    s = get_settings()
+    user = (await db.execute(select(User).where(User.id == actor.id).with_for_update())).scalar_one()
+    old_vid = user.replicated_voice_id
+    user.replicated_voice_id = None
+    await audit(db, actor.id, "user.voice.delete", "user", actor.id)
+    await db.commit()
+    if old_vid:
+        await delete_replicated_voice(old_vid, s)
+    return MyVoiceOut(has_voice=False, voice_id=None, live_available=s.live_ai_configured)

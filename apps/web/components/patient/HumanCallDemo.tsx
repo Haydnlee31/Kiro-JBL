@@ -231,6 +231,7 @@ function DemoCall({ callId, zhPatient, zhApp, onRestart }: { callId: string; zhP
     remoteNames: [NURSE.display_name],
     toggleMute: () => setMuted((m) => !m),
     unlockAudio: () => {},
+    commitTurn: () => {},
     leave: () => {},
     voiceLevels: {
       other: () => {

@@ -155,9 +155,10 @@ class RTCHub:
             active_listeners = set(interpreter_active_for(call))
             speaker = await db.get(User, speaker_user_id)
             gender = speaker.voice_gender if speaker else None
+            replicated_id = speaker.replicated_voice_id if speaker else None
         if not active_listeners:
             return
-        voice = interpreter_voice(get_settings(), gender)
+        voice = interpreter_voice(get_settings(), gender, replicated_voice_id=replicated_id)
         if voice is None:
             return
 
@@ -383,6 +384,14 @@ async def ws_call_assist(ws: WebSocket, call_id: uuid.UUID, token: str = ""):
                         conn.barge_event.set()
                         if conn.interp_task:
                             conn.interp_task.cancel()
+                    elif data.get("type") == "commit_turn":
+                        # Manual "Done speaking" trigger: close current VAD utterance and force-commit ASR immediately.
+                        vad.in_speech = False
+                        vad._above_ms = 0
+                        vad._silence_ms = 0
+                        vad._paused = False
+                        if asr_started:
+                            await asr.commit()
                     elif data.get("type") == "presence" and "joined" in data:
                         async with session_scope() as db:
                             await on_participant(db, room, identity, bool(data["joined"]))
@@ -552,6 +561,14 @@ async def ws_companion_voice(ws: WebSocket, session_id: uuid.UUID, token: str = 
                     if data.get("type") == "barge_in" and speaking_task and not speaking_task.done():
                         barge_event.set()
                         speaking_task.cancel()
+                    elif data.get("type") == "commit_turn":
+                        # Manual "Done speaking" trigger: stop waiting on VAD silence and commit immediately.
+                        vad.in_speech = False
+                        vad._above_ms = 0
+                        vad._silence_ms = 0
+                        vad._paused = False
+                        if asr_started:
+                            await asr.commit()
                 except Exception:
                     pass
                 continue

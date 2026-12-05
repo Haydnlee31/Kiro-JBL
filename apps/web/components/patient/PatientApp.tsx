@@ -12,6 +12,7 @@ import { Store, TERMINAL_CALL, openCall, sessionTurns, sortedMessages, sortedSeg
 import { FamilyChoices, FamilyStart, PatientFamilySettings } from "../family/PatientFamily";
 import { familyApi, type VoiceCapabilities } from "@/lib/family";
 import { useFamilyHome } from "@/lib/familyState";
+import { MyVoiceDialog } from "../MyVoiceDialog";
 import { KiroLogo } from "../brand/Logo";
 import { useIncomingCue, useReportShown, useStickyScroll } from "../Captions";
 import { Avatar, Button, Dialog, EmptyState, IconButton, Notice, Spinner, cx } from "../ui";
@@ -40,6 +41,7 @@ export function PatientApp() {
   const [callError, setCallError] = useState<string | null>(null);
   const [callbackState, setCallbackState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [home, setHome] = useState<CompanionHome | null>(null);
   const [companionId, setCompanionId] = useState<string | null>(null);
   const [companionErr, setCompanionErr] = useState<string | null>(null);
@@ -561,6 +563,7 @@ export function PatientApp() {
       <Dialog open={sheet === "settings"} onClose={() => setSheet(null)} title={t("Settings", "设置")}>
         <div className="flex flex-col gap-2">
           <SettingsRow icon={<Globe aria-hidden />} label={t("Language", "语言")} value={langCap?.native_label ?? lang} onClick={() => setSheet("lang")} />
+          <SettingsRow icon={<Sparkles aria-hidden />} label={t("My voice (translation)", "我的声音（实时翻译）")} onClick={() => { setSheet(null); setVoiceOpen(true); }} testId="patient-my-voice" />
           {home?.available && home.profile.enabled && (
             <SettingsRow icon={<Sparkles aria-hidden />} label={t("Kiro settings", "Kiro 设置")} onClick={() => setSheet("kiro-settings")} testId="kiro-settings" />
           )}
@@ -571,6 +574,7 @@ export function PatientApp() {
           </div>
         </div>
       </Dialog>
+      <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} zh={zh} />
 
       <LanguageSheet
         open={sheet === "lang"}

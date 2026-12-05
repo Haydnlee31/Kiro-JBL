@@ -151,11 +151,21 @@ def companion_voice(settings: Settings | None = None, language: str = "en"):
     )
 
 
-def interpreter_voice(settings: Settings | None = None, gender: str | None = None):
-    """Interpreter voice for a SPEAKER of `gender` ('female' | 'male' | None), or None in mock mode."""
+def interpreter_voice(settings: Settings | None = None, gender: str | None = None,
+                      replicated_voice_id: str | None = None):
+    """Interpreter voice for a SPEAKER of `gender`, or their own Gemini replicated voice when enrolled."""
     s = settings or get_settings()
     if not s.interpreter_enabled or not s.live_ai_configured or s.interpreter_tts_provider == "none":
         return None
+    if replicated_voice_id:
+        return GeminiVoice(
+            s,
+            model=s.gemini_tts_model,  # gemini-3.8-flash-tts supports replicated voices cross-lingually
+            voice=replicated_voice_id,
+            style=INTERPRETER_STYLE,
+            style_lang=INTERPRETER_STYLE_LANG,
+            role="interpreter-replicated",
+        )
     voice = s.interpreter_gemini_voice(gender)
     g = gender if gender in ("female", "male") else s.interpreter_unknown_gender
     return GeminiVoice(
@@ -166,3 +176,102 @@ def interpreter_voice(settings: Settings | None = None, gender: str | None = Non
         style_lang=INTERPRETER_STYLE_LANG,
         role=f"interpreter-{g}",
     )
+
+
+async def create_replicated_voice(
+    source_wav: bytes,
+    consent_wav: bytes,
+    display_name: str,
+    settings: Settings | None = None,
+) -> str:
+    """Create a persistent Gemini replicated voice (`voice_...`) from 10-30s reference + spoken consent WAVs."""
+    s = settings or get_settings()
+    if not s.live_ai_configured:
+        raise AIUnavailable("GEMINI_API_KEY and AI_MODE=live are required for Voice Replication.")
+    client = _gemini_client(s, "v1beta")
+    src_b64 = base64.b64encode(source_wav).decode("ascii")
+    con_b64 = base64.b64encode(consent_wav).decode("ascii")
+
+    def _call():
+        return client.voices.create(
+            store=True,
+            voice={
+                "model": s.gemini_tts_model,
+                "type": "replicated",
+                "display_name": display_name[:80],
+                "replicated": {
+                    "source_audio": {"mime_type": "audio/wav", "data": src_b64},
+                    "consent_audio": {"mime_type": "audio/wav", "data": con_b64},
+                },
+            },
+        )
+
+    try:
+        rv = await asyncio.wait_for(asyncio.to_thread(_call), max(s.ai_timeout_s, 60.0))
+        vid = getattr(rv, "id", None)
+        if not vid:
+            raise AIUnavailable("Voice replication returned no voice ID.")
+        return str(vid)
+    except AIUnavailable:
+        raise
+    except Exception as e:
+        log.warning("gemini voice replication failed: %s: %s", type(e).__name__, str(e)[:200])
+        raise AIUnavailable(f"Voice replication failed ({type(e).__name__}): {str(e)[:180]}") from e
+
+
+async def delete_replicated_voice(voice_id: str, settings: Settings | None = None) -> None:
+    """Delete a stored Gemini replicated voice. Best-effort if already removed."""
+    s = settings or get_settings()
+    if not s.live_ai_configured or not voice_id:
+        return
+    client = _gemini_client(s, "v1beta")
+
+    def _call():
+        return client.voices.delete(id=voice_id)
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_call), 15.0)
+    except Exception as e:
+        log.info("delete replicated voice skipped (%s)", type(e).__name__)
+
+
+async def preview_replicated_voice(
+    voice_id: str,
+    text: str,
+    language: str,
+    settings: Settings | None = None,
+) -> bytes:
+    """Synthesize a unary WAV preview using the user's replicated Gemini voice."""
+    s = settings or get_settings()
+    if not s.live_ai_configured:
+        raise AIUnavailable("GEMINI_API_KEY and AI_MODE=live are required.")
+    lk = _lang_key(language)
+    style = INTERPRETER_STYLE + INTERPRETER_STYLE_LANG.get(lk, "")
+    client = _gemini_client(s, "v1beta")
+
+    def _call():
+        return client.interactions.create(
+            model=s.gemini_tts_model,
+            input=[{
+                "type": "user_input",
+                "content": [{
+                    "type": "text",
+                    "text": text,
+                    "annotations": [{"type": "speech_metadata", "style": style}],
+                }],
+            }],
+            response_format={"type": "audio", "mime_type": "audio/wav"},
+            generation_config={"speech_config": [{"voice": voice_id}]},
+            store=False,
+        )
+
+    try:
+        interaction = await asyncio.wait_for(asyncio.to_thread(_call), s.ai_timeout_s)
+        audio = getattr(interaction, "output_audio", None)
+        if audio is None or not getattr(audio, "data", None):
+            raise AIUnavailable("Empty preview audio response.")
+        return base64.b64decode(audio.data)
+    except AIUnavailable:
+        raise
+    except Exception as e:
+        raise AIUnavailable(f"Preview synthesis failed ({type(e).__name__})") from e

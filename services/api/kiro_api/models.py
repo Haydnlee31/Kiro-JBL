@@ -88,6 +88,8 @@ class User(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column()
     # Which interpreter voice speaks this person's words to the other side of a call ('female' | 'male' | None).
     voice_gender: Mapped[str | None] = mapped_column(String(8))
+    # Optional Gemini Voice Replication ID (`voice_...`) cloned by this user with spoken consent for live translation.
+    replicated_voice_id: Mapped[str | None] = mapped_column(String(200))
     __table_args__ = (
         CheckConstraint("role in ('patient','nurse','doctor','caregiver')", name="ck_user_role"),
         CheckConstraint("role = 'caregiver' or org_id is not null", name="ck_user_org"),

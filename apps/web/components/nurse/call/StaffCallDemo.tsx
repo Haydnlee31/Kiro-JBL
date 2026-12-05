@@ -198,7 +198,7 @@ function DemoCall({ onRestart }: { onRestart: () => void }) {
 
   const media: CallMedia = {
     mediaState: active ? "connected" : "connecting", muted, micError: null, mediaError: null, remoteNames: [PATIENT.display_name],
-    toggleMute: () => setMuted((m) => !m), unlockAudio: () => {}, leave: () => {},
+    toggleMute: () => setMuted((m) => !m), unlockAudio: () => {}, commitTurn: () => {}, leave: () => {},
     voiceLevels: {
       other: () => (live.current.speakingNow?.line.who === "patient" ? envelope(performance.now() / 1000, 1) * (live.current.reading ? live.current.volume * 2 : 1) : 0),
       mine: () => (live.current.speakingNow?.line.who === "nurse" && !live.current.muted ? envelope(performance.now() / 1000, 4) * 0.8 : 0),

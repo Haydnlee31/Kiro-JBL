@@ -102,6 +102,7 @@ export interface CallMedia {
   remoteNames: string[];
   toggleMute: () => void;
   unlockAudio: () => void;
+  commitTurn: () => void;
   leave: () => void;
   interpreter: Interpreter;
   voiceLevels: VoiceLevels;
@@ -534,6 +535,14 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
     kiroPlayerRef.current?.unlock();
   }, []);
 
+  const commitTurn = useCallback(() => {
+    kiroPlayerRef.current?.unlock();
+    const ws = assistWsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "commit_turn" }));
+    }
+  }, []);
+
   const leave = useCallback(() => {
     void teardown().then(() => setMediaState("idle"));
   }, [teardown]);
@@ -625,5 +634,5 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
     [available, enabled, active, bothConsented, kiroConnected, speaking, level, originalVolume, interpBusy, interpError, setEnabled, setOriginalVolume],
   );
 
-  return { mediaState, muted, micError, mediaError, remoteNames, toggleMute, unlockAudio, leave, interpreter, voiceLevels };
+  return { mediaState, muted, micError, mediaError, remoteNames, toggleMute, unlockAudio, commitTurn, leave, interpreter, voiceLevels };
 }

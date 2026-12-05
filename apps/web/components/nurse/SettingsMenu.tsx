@@ -1,10 +1,11 @@
 "use client";
 // Account menu. Demo controls (scheduler, clock, Kiro memory, fault injection) appear only when the server has them enabled.
-import { BrainCircuit, Clock, FastForward, LogOut, Play, RotateCcw, Unplug } from "lucide-react";
+import { BrainCircuit, Clock, FastForward, LogOut, Mic, Play, RotateCcw, Unplug } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Me } from "@kiro/contracts";
 import { api } from "@/lib/api";
 import { personName } from "@/lib/format";
+import { MyVoiceDialog } from "../MyVoiceDialog";
 import { Avatar, Menu, MenuItem, MenuLabel, MenuSeparator, useToast } from "../ui";
 
 export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
@@ -12,6 +13,7 @@ export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void 
   const [demo, setDemo] = useState(false);
   const [asrDown, setAsrDown] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   useEffect(() => {
     void api.demoEnabled().then((on) => {
       setDemo(on);
@@ -54,6 +56,7 @@ export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void 
 
   const name = personName(me.display_name);
   return (
+    <>
     <Menu
       align="end"
       label="Account"
@@ -69,6 +72,10 @@ export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void 
         <p className="text-sm font-medium text-ink">{name}</p>
         <p className="text-caption text-muted capitalize">{me.role}</p>
       </div>
+      <MenuSeparator />
+      <MenuItem icon={<Mic />} onSelect={() => setVoiceOpen(true)} data-testid="staff-my-voice">
+        My voice (translation)
+      </MenuItem>
       {demo && (
         <>
           <MenuSeparator />
@@ -117,5 +124,7 @@ export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void 
         Sign out
       </MenuItem>
     </Menu>
+    <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
+    </>
   );
 }
