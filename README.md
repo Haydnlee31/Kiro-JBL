@@ -17,7 +17,17 @@ conversation with real-time live captions, English ↔ Mandarin ↔ Malay transl
 voice (with optional **Clone My Voice** replication), one-tap appointment follow-ups, rolling nurse insights, and a warm
 voice companion between visits.
 
-**[Live Demo](https://kiro-web-439556970557.asia-southeast1.run.app)** · **[Judge Walkthrough (DEMO.md)](./DEMO.md)**
+**[Live Demo](https://kiro-web-439556970557.asia-southeast1.run.app)** · **[Demo Video](https://www.youtube.com/watch?v=Kqrdka5x8FI)** · **[Judge Walkthrough (DEMO.md)](./DEMO.md)**
+
+</div>
+
+## Demo Video
+
+<div align="center">
+
+[![Watch the Kiro Demo Video](https://img.youtube.com/vi/Kqrdka5x8FI/maxresdefault.jpg)](https://www.youtube.com/watch?v=Kqrdka5x8FI)
+
+*[Watch on YouTube](https://www.youtube.com/watch?v=Kqrdka5x8FI)*
 
 </div>
 
