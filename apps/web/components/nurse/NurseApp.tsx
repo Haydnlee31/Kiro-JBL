@@ -1,10 +1,10 @@
 "use client";
 // Care-team console: Inbox · Conversation · Kiro. Kiro works proactively in the background (suggestions, notes);
 // the nurse talks to the patient and taps once to send what Kiro prepared.
-import { ArrowLeft, Check, PhoneCall, PhoneOutgoing, WifiOff } from "lucide-react";
+import { ArrowLeft, Check, Mic, PhoneCall, PhoneOutgoing, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Call, Conversation, PatientContext, Suggestion } from "@kiro/contracts";
-import { acceptRinging, api, ApiError } from "@/lib/api";
+import { acceptRinging, api, ApiError, request } from "@/lib/api";
 import { useCallMedia } from "@/lib/call";
 import { useEventStream } from "@/lib/events";
 import { agoShort, endReasonLabel, languageName, personName, slotParts } from "@/lib/format";
@@ -18,6 +18,7 @@ import { IncomingCalls, LiveCall } from "./CallPanel";
 import { StaffComposer, Timeline, openReplyDraft } from "./ChatPane";
 import { Inbox } from "./Inbox";
 import { KiroPanel, type PanelTab } from "./KiroPanel";
+import { MyVoiceDialog } from "../MyVoiceDialog";
 import { SettingsMenu } from "./SettingsMenu";
 import { UrgentAlertBanner } from "./WellbeingTab";
 import { useCallPanelData } from "./call/useCallPanelData";
@@ -26,6 +27,14 @@ const LIVE = ["accepted", "active", "reconnecting"];
 
 export function NurseApp() {
   const { me, error: sessionError, signOut } = useSession("staff");
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [hasVoice, setHasVoice] = useState(false);
+  useEffect(() => {
+    if (!me) return;
+    void request<{ has_voice: boolean }>("GET", "/v1/me/voice")
+      .then((v) => setHasVoice(!!v.has_voice))
+      .catch(() => {});
+  }, [me]);
   const { toast } = useToast();
   const store = useMemo(() => {
     const s = new Store();
@@ -384,8 +393,24 @@ export function NurseApp() {
                 {streamStatus === "open" ? "Connected" : "Connecting"}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => setVoiceOpen(true)}
+              data-testid="staff-clone-voice-btn"
+              title="Clone your voice for live call translation"
+              className={cx(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-colors",
+                hasVoice
+                  ? "border-success/30 bg-success-soft text-success hover:opacity-90"
+                  : "border-line-strong bg-surface text-ink hover:bg-sunken",
+              )}
+            >
+              {hasVoice ? <Check aria-hidden className="size-3.5" /> : <Mic aria-hidden className="size-3.5" />}
+              <span>{hasVoice ? "My voice" : "Clone voice"}</span>
+            </button>
             <SettingsMenu me={me} onSignOut={() => void signOut()} />
           </div>
+          <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} onChanged={setHasVoice} />
         </div>
         <div className="flex items-baseline gap-2 px-5 pt-3 pb-2">
           <h1 className="text-title font-semibold tracking-tight text-ink">Inbox</h1>

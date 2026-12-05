@@ -1,9 +1,9 @@
 "use client";
 // Patient home: one conversation with the care team, a big "Call nurse", Kiro Companion, and upcoming visits.
-import { BellOff, BellRing, CalendarClock, ChevronRight, Globe, LogOut, MapPin, Phone, SendHorizontal, Settings2, Sparkles, Stethoscope, UsersRound } from "lucide-react";
+import { BellOff, BellRing, CalendarClock, Check, ChevronRight, Globe, LogOut, MapPin, Mic, Phone, SendHorizontal, Settings2, Sparkles, Stethoscope, UsersRound } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompanionHome, CompanionSession, Conversation, LanguageCapability, Message, PatientAppointmentView, Reminder, ServiceStatus } from "@kiro/contracts";
-import { acceptRinging, api, ApiError, newId } from "@/lib/api";
+import { acceptRinging, api, ApiError, newId, request } from "@/lib/api";
 import { useCallMedia } from "@/lib/call";
 import { useEventStream } from "@/lib/events";
 import { DEFAULT_TZ, appointmentKind, clinicTextLanguage, isZh } from "@/lib/format";
@@ -42,6 +42,12 @@ export function PatientApp() {
   const [callbackState, setCallbackState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [sheet, setSheet] = useState<Sheet>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [hasVoice, setHasVoice] = useState(false);
+  useEffect(() => {
+    void request<{ has_voice: boolean }>("GET", "/v1/me/voice")
+      .then((v) => setHasVoice(!!v.has_voice))
+      .catch(() => {});
+  }, []);
   const [home, setHome] = useState<CompanionHome | null>(null);
   const [companionId, setCompanionId] = useState<string | null>(null);
   const [companionErr, setCompanionErr] = useState<string | null>(null);
@@ -390,6 +396,32 @@ export function PatientApp() {
             <PlanRow next={nextAppt} reminders={activeReminders.length} zh={zh} lang={lang} onOpen={() => setSheet("plan")} />
             {home?.available && <CompanionEntry home={home} language={lang} zh={zh} onOpen={() => void openCompanion()} onCheckin={() => setSheet("checkin")} />}
           </div>
+          <button
+            type="button"
+            onClick={() => setVoiceOpen(true)}
+            data-testid="patient-clone-voice-card"
+            className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-left shadow-card transition-colors hover:border-line-strong hover:bg-sunken/60"
+          >
+            <span
+              className={cx(
+                "flex size-10 shrink-0 items-center justify-center rounded-full",
+                hasVoice ? "bg-success-soft text-success" : "bg-dawn-soft text-ink",
+              )}
+            >
+              {hasVoice ? <Check aria-hidden className="size-5" /> : <Mic aria-hidden className="size-5" />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[16px] font-medium text-ink">
+                {hasVoice ? t("My voice · Active", "我的声音 · 已启用") : t("Clone my voice", "克隆我的声音")}
+              </span>
+              <span className="block truncate text-[14px] text-muted">
+                {hasVoice
+                  ? t("Tap to preview in English, Mandarin or Malay", "点击试听英文、中文或马来文翻译效果")
+                  : t("Let your nurse hear translations in your voice", "让护士听到用您自己声音朗读的翻译")}
+              </span>
+            </span>
+            <ChevronRight aria-hidden className="size-5 shrink-0 text-faint" />
+          </button>
           {earlierSession && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-sunken px-3 py-1">
               <p className="text-[16px]">{t(`Your chat with ${earlierName} is still open.`, `您与${earlierName}的对话仍在进行。`)}</p>
@@ -574,7 +606,7 @@ export function PatientApp() {
           </div>
         </div>
       </Dialog>
-      <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} zh={zh} />
+      <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} zh={zh} onChanged={setHasVoice} />
 
       <LanguageSheet
         open={sheet === "lang"}

@@ -100,10 +100,12 @@ export function MyVoiceDialog({
   open,
   onClose,
   zh = false,
+  onChanged,
 }: {
   open: boolean;
   onClose: () => void;
   zh?: boolean;
+  onChanged?: (hasVoice: boolean) => void;
 }) {
   const t = (en: string, cn: string) => (zh ? cn : en);
   const [state, setState] = useState<MyVoiceState | null>(null);
@@ -140,6 +142,7 @@ export function MyVoiceDialog({
         consent_audio_b64,
       });
       setState(res);
+      onChanged?.(res.has_voice);
       setOkMsg(t("Your voice is ready! Kiro will now use your voice when translating your live calls.", "您的声音已创建成功！Kiro 在实时通话翻译时将使用您的声音。"));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Voice replication failed.");
@@ -178,6 +181,7 @@ export function MyVoiceDialog({
     try {
       const res = await request<MyVoiceState>("DELETE", "/v1/me/voice");
       setState(res);
+      onChanged?.(res.has_voice);
       setOkMsg(t("Your cloned voice has been deleted.", "已删除您的克隆声音。"));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not remove voice.");
