@@ -17,7 +17,7 @@ conversation with real-time live captions, English ↔ Mandarin ↔ Malay transl
 voice (with optional **Clone My Voice** replication), one-tap appointment follow-ups, rolling nurse insights, and a warm
 voice companion between visits.
 
-**[Live Demo](https://kiro-web-439556970557.asia-southeast1.run.app)** · **[Demo Video](https://www.youtube.com/watch?v=Kqrdka5x8FI)** · **[Judge Walkthrough (DEMO.md)](./DEMO.md)**
+**[Demo Video](https://www.youtube.com/watch?v=Kqrdka5x8FI)**
 
 </div>
 
@@ -81,7 +81,7 @@ Every model is configurable via `.env`:
 
 ## Demo Accounts
 
-Password for every account: `kiro-demo` (one-click sign-in buttons on `/login`). See **[DEMO.md](./DEMO.md)** for the full judge walkthrough.
+Password for every account: `kiro-demo` (one-click sign-in buttons on `/login`).
 
 | Role | Name | Email | Language |
 |---|---|---|---|
