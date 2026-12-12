@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas as S
 from ..ai.insights import generate_insights
+from ..ai.routing import clinic_settings
 from ..config import get_settings
 from ..core import append_event, now
 from ..db import session_scope
@@ -94,11 +95,11 @@ async def _counts(db: AsyncSession, conv_id: uuid.UUID) -> dict[str, int]:
 
 
 async def regenerate(conversation_id: uuid.UUID, force: bool = False) -> S.InsightsOut | None:
-    s = get_settings()
     async with session_scope() as db:
         conv = await db.get(Conversation, conversation_id)
         if conv is None:
             return None
+        s = await clinic_settings(db, conv.org_id)
         row = (await db.execute(select(ConversationInsight).where(
             ConversationInsight.conversation_id == conversation_id))).scalar_one_or_none()
         t = await now(db)
@@ -131,7 +132,7 @@ async def regenerate(conversation_id: uuid.UUID, force: bool = False) -> S.Insig
             "kiro_suggestions": [f"{x.tool} ({x.status}): {x.rationale}" for x in sugg],
         }
     try:
-        res = await generate_insights(ctx)
+        res = await generate_insights(ctx, settings=s)
         status = "ready"
     except Exception as e:  # never let notes break anything else
         log.warning("insights generation failed: %s", type(e).__name__)

@@ -44,10 +44,10 @@
 
   /* Type */
   --font-sans:
-    var(--font-geist), "PingFang SC", "Hiragino Sans GB", var(--font-noto-sc), "Microsoft YaHei", ui-sans-serif, system-ui,
+    var(--font-geist-sans), "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-sans-serif, system-ui,
     sans-serif;
   --font-zh:
-    var(--font-geist), "PingFang SC", "Hiragino Sans GB", var(--font-noto-sc), "Microsoft YaHei", ui-sans-serif, sans-serif;
+    var(--font-geist-sans), "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", ui-sans-serif, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --text-caption: 0.8125rem; /* 13 */

@@ -11,7 +11,8 @@
   },
   "dependencies": {
     "@kiro/contracts": "workspace:*",
-    "firebase": "^11.6.0",
+    "geist": "1.4.2",
+    "livekit-client": "2.26.3",
     "lucide-react": "1.80.0",
     "next": "16.4.6",
     "react": "19.3.1",

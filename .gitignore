@@ -14,7 +14,16 @@ playwright-report/
 .data/
 
 # Internal working documentation stays local (not published)
-/docs/
+/docs/*
+!/docs/android.md
+!/docs/livekit.md
+!/docs/voice-retirement.md
+!/docs/operations.md
+!/docs/providers.md
+!/docs/provision.md
+!/docs/retention.md
+!/docs/testing.md
+!/docs/calendar.md
 /AGENTS.md
 /CLAUDE.md
 apps/web/AGENTS.md

@@ -129,6 +129,7 @@ export function LiveCall({
   incomingCue,
   error,
   panelData,
+  captionsAllowed = true,
   onConsent,
 }: {
   call: Call;
@@ -146,6 +147,7 @@ export function LiveCall({
   error?: string | null;
   /** The Brief and Kiro panels beside the call (wide screens) or as sheets (narrow). */
   panelData?: CallPanelData | null;
+  captionsAllowed?: boolean;
   /** Defaults to the API; the design demo passes its own. */
   onConsent?: (on: boolean) => Promise<Call>;
 }) {
@@ -266,14 +268,14 @@ export function LiveCall({
           {!ringing && (
             <div className={scene.body}>
               <section className={scene.consent} aria-label="Transcription consent">
-                <Switch checked={!!call.staff_consent} testId="staff-caption-consent" disabled={consentBusy}
+                <Switch checked={!!call.staff_consent} testId="staff-caption-consent" disabled={consentBusy || (!captionsAllowed && !call.staff_consent)}
                   size="md" labelPosition="start"
                   label={<span className="inline-flex items-center gap-2"><CaptionsIcon aria-hidden className="size-5" />Live captions</span>}
-                  description={<span data-testid="caption-state">{captionsOn
+                  description={<span data-testid="caption-state">{!captionsAllowed ? "Not available for this call" : captionsOn
                     ? "On for both of you · audio is not saved"
                     : call.staff_consent
                       ? call.patient_consent === false ? `${name} turned captions off` : `Waiting for ${name} to turn captions on`
-                      : call.patient_consent ? `${name} has turned captions on` : "Off"}</span>}
+                      : `${call.patient_consent ? `${name} has turned captions on` : "Off"}. If you both agree, AI processes speech. Kiro saves captions, not audio.`}</span>}
                   onChange={async (v) => {
                     setConsentBusy(true);
                     setConsentErr(null);
@@ -328,6 +330,7 @@ export function LiveCall({
         </div>
         {showPanels && panelData && (
           <CallKiro callId={call.id} callStartedAt={call.created_at} patientName={panelData.patientName} checks={checks} insights={panelData.insights} suggestions={panelData.suggestions}
+            canSchedule={panelData.canSchedule ?? !!panelData.sendSuggestion}
             onSuggestion={panelData.onSuggestion} sendSuggestion={panelData.sendSuggestion} dismissSuggestion={panelData.dismissSuggestion}
             onChecked={(id) => setChecked((d) => new Set(d).add(id))} onJump={jumpTo} open={sheet === "kiro"} onClose={() => setSheet(null)} />
         )}

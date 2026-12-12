@@ -265,7 +265,8 @@ async def test_reminder_tampered_hash_and_double_approve(login):
     lin_view = await lin.post(f"/v1/reminder-schedules/{rem['id']}/approve",
                               {"expected_revision": 1, "content_hash": rem["content_hash"]})
     assert lin_view.status_code == 404
-    for body in ({"expected_revision": 1, "content_hash": rem["content_hash"][:-1] + "0"},
+    invalid_hash = rem["content_hash"][:-1] + ("1" if rem["content_hash"].endswith("0") else "0")
+    for body in ({"expected_revision": 1, "content_hash": invalid_hash},
                  {"expected_revision": 2, "content_hash": rem["content_hash"]},
                  {"expected_revision": 1, "content_hash": ""}):
         r = await aisha.post(f"/v1/reminder-schedules/{rem['id']}/approve", body)

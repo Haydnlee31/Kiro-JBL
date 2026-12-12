@@ -12,13 +12,16 @@ from datetime import timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from ..auth import STAFF_ROLES
 from ..config import get_settings
-from ..core import append_event, audit, conflict, now
-from ..models import CALL_TERMINAL, Call, ChatMessage, Conversation, Patient, User
+from ..core import append_event, audit, conflict, not_found, now
+from ..models import CALL_TERMINAL, Call, ChatMessage, Conversation, Patient, StaffAssignment, User
 from ..serial import call_out
 
 OPEN_STATES = ("ringing", "accepted", "active", "reconnecting")
+LIVEKIT_PREFIX = "kiro-lk-"
 
 
 async def emit_call(db: AsyncSession, call: Call, type_: str = "call.state.changed") -> None:
@@ -55,10 +58,10 @@ async def transition(
 
 async def staff_online(db: AsyncSession, user_id: uuid.UUID) -> bool:
     """Presence from WebSocket heartbeats (any role)."""
-    u = await db.get(User, user_id)
-    if u is None or u.last_seen_at is None:
+    last_seen = await db.scalar(select(User.last_seen_at).where(User.id == user_id, User.disabled_at.is_(None)))
+    if last_seen is None:
         return False
-    return (await now(db)) - u.last_seen_at < timedelta(seconds=get_settings().staff_offline_after_s)
+    return (await now(db)) - last_seen < timedelta(seconds=get_settings().staff_offline_after_s)
 
 
 async def call_event_message(db: AsyncSession, call: Call, text_en: str, kind: str) -> None:
@@ -88,10 +91,27 @@ async def start_call(db: AsyncSession, conv: Conversation, caller: User, patient
 
     Busy/offline produce an accurate terminal state, never a fake connection or an AI answer."""
     await db.execute(select(Patient.id).where(Patient.id == conv.patient_id).with_for_update())
+    staff = (
+        select(User.id)
+        .join(StaffAssignment, StaffAssignment.staff_user_id == User.id)
+        .where(StaffAssignment.patient_id == conv.patient_id, User.org_id == conv.org_id,
+               User.role.in_(STAFF_ROLES), User.disabled_at.is_(None))
+        .with_for_update(read=True, of=User)
+    )
     if caller.role == "patient":
-        callee_id = conv.assigned_staff_id
+        primary = select(Conversation.assigned_staff_id).where(Conversation.id == conv.id).scalar_subquery()
+        callee_id = await db.scalar(staff.where(User.id == primary))
+        if callee_id is None:
+            raise conflict("staff_unavailable", "No assigned staff member is available for this call.")
     else:
-        callee_id = (await db.execute(select(User.id).where(User.patient_id == conv.patient_id))).scalar_one()
+        if await db.scalar(staff.where(User.id == caller.id)) is None:
+            raise not_found("conversation")
+        callee_id = await db.scalar(select(User.id).where(
+            User.patient_id == conv.patient_id, User.role == "patient", User.org_id == conv.org_id,
+            User.disabled_at.is_(None),
+        ))
+        if callee_id is None:
+            raise not_found("patient")
     open_here = (
         await db.execute(select(Call).where(Call.conversation_id == conv.id, Call.status.in_(OPEN_STATES)))
     ).scalar_one_or_none()
@@ -110,11 +130,12 @@ async def start_call(db: AsyncSession, conv: Conversation, caller: User, patient
         )
     ).first()
     online = await staff_online(db, callee_id)
+    prefix = LIVEKIT_PREFIX if get_settings().call_media_provider == "livekit" else "kiro-"
     call = Call(
         conversation_id=conv.id,
         caller_user_id=caller.id,
         callee_user_id=callee_id,
-        room_name=f"kiro-{uuid.uuid4().hex[:12]}-{secrets.token_hex(4)}",
+        room_name=f"{prefix}{secrets.token_hex(16)}",
         status="ringing",
         patient_language=patient_language,
         staff_language="en",
@@ -158,18 +179,35 @@ async def expire_abandoned(db: AsyncSession) -> int:
     or which exceed the configured maximum length."""
     t = await now(db)
     s = get_settings()
-    rows = (await db.execute(select(Call).where(Call.status.in_(("accepted", "reconnecting", "active"))))).scalars().all()
+    patient_user = aliased(User)
+    participants = (Call.caller_user_id, Call.callee_user_id)
+    authorized = (
+        select(Conversation.id)
+        .join(Patient, Patient.id == Conversation.patient_id)
+        .join(StaffAssignment, StaffAssignment.patient_id == Patient.id)
+        .join(User, User.id == StaffAssignment.staff_user_id)
+        .join(patient_user, patient_user.patient_id == Patient.id)
+        .where(Conversation.id == Call.conversation_id, Conversation.org_id == Patient.org_id,
+               User.id.in_(participants), User.org_id == Patient.org_id, User.role.in_(STAFF_ROLES),
+               User.disabled_at.is_(None), patient_user.id.in_(participants), patient_user.role == "patient",
+               patient_user.org_id == Patient.org_id, patient_user.disabled_at.is_(None))
+        .exists()
+    )
+    rows = (await db.execute(select(Call, authorized).where(Call.status.in_(OPEN_STATES)))).all()
     n = 0
-    for c in rows:
+    for c, permitted in rows:
         reason = None
-        if c.status == "accepted" and c.state_changed_at < t - timedelta(seconds=90):
+        if not permitted:
+            reason = "access_revoked"
+        elif c.status == "accepted" and c.state_changed_at < t - timedelta(seconds=90):
             reason = "media_never_connected"
         elif c.status == "reconnecting" and c.state_changed_at < t - timedelta(seconds=s.reconnect_grace_s):
             reason = "participant_left"
         elif c.active_at and c.active_at < t - timedelta(minutes=s.call_max_minutes):
             reason = "max_length"
         if reason:
-            done = await transition(db, c.id, (c.status,), "ended", end_reason=reason, ended_at=t)
+            done = await transition(db, c.id, (c.status,), "ended", c.version, end_reason=reason, ended_at=t,
+                                    assist_status="off")
             if done:
                 n += 1
                 await emit_call(db, done)
@@ -180,20 +218,31 @@ def is_terminal(status: str) -> bool:
     return status in CALL_TERMINAL
 
 
+def can_join(call: Call, user_id: uuid.UUID) -> bool:
+    return call.status in OPEN_STATES and (
+        user_id == call.caller_user_id or (user_id == call.callee_user_id and call.status != "ringing")
+    )
+
+
 async def on_participant(db: AsyncSession, room: str, identity: str, joined: bool) -> None:
-    """Apply a LiveKit webhook. Only human identities (user:<uuid>) affect call state."""
-    if not identity.startswith("user:"):
+    """Only direct calls trust local signaling. LiveKit presence comes from RoomService."""
+    if room.startswith(LIVEKIT_PREFIX) or not identity.startswith("user:"):
         return
     call = (await db.execute(select(Call).where(Call.room_name == room).with_for_update())).scalar_one_or_none()
     if call is None or is_terminal(call.status):
         return
     uid = identity.split(":", 1)[1]
     if str(call.caller_user_id) == uid:
-        call.caller_in_room = joined
+        await set_presence(db, call, joined, call.callee_in_room)
     elif str(call.callee_user_id) == uid:
-        call.callee_in_room = joined
-    else:
+        await set_presence(db, call, call.caller_in_room, joined)
+
+
+async def set_presence(db: AsyncSession, call: Call, caller: bool, callee: bool) -> None:
+    """Apply one coherent presence snapshot under the call row lock."""
+    if is_terminal(call.status) or (caller, callee) == (call.caller_in_room, call.callee_in_room):
         return
+    call.caller_in_room, call.callee_in_room = caller, callee
     t = await now(db)
     both = call.caller_in_room and call.callee_in_room
     before = call.status

@@ -8,11 +8,12 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas as S
 from ..auth import Actor, current_actor
+from ..config import get_settings
 from ..core import audit, conflict, not_found, now, sha256
 from ..db import get_db
 from ..domain import family as F
@@ -61,21 +62,10 @@ async def home(response: Response, actor: CurrentActor, db: Database):
                 .order_by(FamilyInvitation.expires_at)
             )
         ).all()
-    pending_voices = 0
-    if actor.role == "caregiver":
-        # Count personal voice lifecycle state even after its agent or family link is hidden.
-        # Active clones may also have cleanup reservations; those are not deletion requests.
-        pending_voices = await db.scalar(
-            select(func.count(FamilyAgent.id)).where(
-                FamilyAgent.caregiver_id == actor.id,
-                FamilyAgent.voice_status == "deleting",
-            )
-        )
     review_page = await F.patient_reviews(db, actor) if actor.role == "patient" and active_links else None
     return S.FamilyHomeOut(
-        pending_voice_deletions=pending_voices,
         links=[await F.link_out(db, link, actor) for link in links],
-        agents=[await F.agent_out(db, a, actor) for a in agents],
+        agents=[await F.agent_out(db, agent) for agent in agents],
         invitations=[S.FamilyInvitationOut.model_validate(i) for i in invitations],
         reviewable_sessions=review_page.sessions if review_page else [],
         reviewable_sessions_next=review_page.next_before if review_page else None,
@@ -92,6 +82,8 @@ async def list_reviews(
 
 @router.post("/invitations", response_model=S.FamilyInvitationCode, status_code=201)
 async def invite(response: Response, actor: CurrentActor, db: Database):
+    if get_settings().app_env == "practice":
+        raise not_found()
     F.require_role(actor, "patient")
     response.headers["Cache-Control"] = "no-store"
     code = secrets.token_urlsafe(18)
@@ -127,7 +119,11 @@ async def cancel_invite(invitation_id: uuid.UUID, actor: CurrentActor, db: Datab
 async def accept(req: S.FamilyAccept, actor: CurrentActor, db: Database):
     F.require_role(actor, "caregiver")
     moment = await now(db)
-    u = await db.scalar(select(User).where(User.id == actor.id).with_for_update())
+    u = await db.scalar(
+        select(User).where(User.id == actor.id).with_for_update().execution_options(populate_existing=True)
+    )
+    if u is None or u.disabled_at is not None:
+        raise not_found("invitation")
     inv = await db.scalar(
         select(FamilyInvitation)
         .where(
@@ -198,7 +194,6 @@ async def revoke(
     db: Database,
 ):
     from ..domain.companion import end_family_sessions
-    from ..domain.family_voice import request_voice_deletion
 
     link = await F.member_link(db, actor, link_id, lock=True, active=False)
     if link.status == "revoked":
@@ -219,8 +214,6 @@ async def revoke(
     ).all()
     for agent in agents:
         agent.enabled = False
-        agent.patient_voice_consent = False
-        await request_voice_deletion(db, agent)
         agent.version += 1
     await end_family_sessions(db, link_id=link.id, reason="family_link_revoked")
     await audit(db, actor.id, "family.link.revoke", "family_link", link.id, entity_version=link.version)
@@ -286,7 +279,7 @@ async def create_agent(
     await audit(db, actor.id, "family.agent.create", "family_agent", agent.id)
     await F.notify_family(db, link.id)
     await db.commit()
-    return await F.agent_out(db, agent, actor)
+    return await F.agent_out(db, agent)
 
 
 @router.patch("/agents/{agent_id}", response_model=S.FamilyAgentOut)
@@ -305,13 +298,12 @@ async def update_agent(
     if req.enabled is not None:
         agent.enabled = req.enabled
         if not req.enabled:
-            agent.patient_voice_consent = False
             await end_family_sessions(db, agent_id=agent.id, reason="family_agent_disabled")
     agent.version += 1
     await audit(db, actor.id, "family.agent.update", "family_agent", agent.id, entity_version=agent.version)
     await F.notify_family(db, agent.link_id)
     await db.commit()
-    return await F.agent_out(db, agent, actor)
+    return await F.agent_out(db, agent)
 
 
 @router.delete("/agents/{agent_id}", status_code=204)
@@ -322,66 +314,17 @@ async def delete_agent(
     db: Database,
 ):
     from ..domain.companion import end_family_sessions
-    from ..domain.family_voice import request_voice_deletion
 
     agent = await F.owner_agent(db, actor, agent_id)
     F.check_version(agent, req.expected_version)
     agent.deleted_at = await now(db)
     agent.enabled = False
-    agent.patient_voice_consent = False
-    await request_voice_deletion(db, agent)
     await end_family_sessions(db, agent_id=agent.id, reason="family_agent_deleted")
     agent.version += 1
     await audit(db, actor.id, "family.agent.delete", "family_agent", agent.id, entity_version=agent.version)
     await F.notify_family(db, agent.link_id)
     await db.commit()
     return Response(status_code=204)
-
-
-@router.post("/agents/{agent_id}/voice-consent", response_model=S.FamilyAgentOut)
-async def voice_consent(
-    agent_id: uuid.UUID,
-    req: S.FamilyVoiceConsent,
-    actor: CurrentActor,
-    db: Database,
-):
-    from ..domain.companion import end_family_sessions
-
-    F.require_role(actor, "patient")
-    lid = await db.scalar(select(FamilyAgent.link_id).where(FamilyAgent.id == agent_id))
-    if lid is None:
-        raise not_found()
-    link = await F.member_link(db, actor, lid, lock=True)
-    agent = await db.scalar(
-        select(FamilyAgent)
-        .where(FamilyAgent.id == agent_id, FamilyAgent.link_id == link.id, FamilyAgent.deleted_at.is_(None))
-        .with_for_update()
-    )
-    if agent is None:
-        raise not_found()
-    F.check_version(agent, req.expected_version)
-    if req.allow and (
-        not agent.enabled
-        or agent.voice_status != "ready"
-        or not agent.provider_voice_id
-        or agent.provider_voice_id.startswith("fixture-")
-    ):
-        raise conflict("family_voice_unavailable", "This voice is not available.")
-    agent.patient_voice_consent = req.allow
-    agent.version += 1
-    if not req.allow:
-        await end_family_sessions(db, agent_id=agent.id, reason="family_voice_revoked", voice_only=True)
-    await audit(
-        db,
-        actor.id,
-        "family.voice.allow" if req.allow else "family.voice.withdraw",
-        "family_agent",
-        agent.id,
-        entity_version=agent.version,
-    )
-    await F.notify_family(db, link.id)
-    await db.commit()
-    return await F.agent_out(db, agent, actor)
 
 
 @router.get("/links/{link_id}/shared", response_model=S.FamilySharedOut)

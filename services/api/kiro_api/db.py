@@ -3,9 +3,11 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from .config import get_settings
+from .models import AppState, Appointment, Organization, Patient, PracticeWorkspace, User
 
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
@@ -25,6 +27,7 @@ def engine() -> AsyncEngine:
             pool_size=2,
             max_overflow=3,
             pool_pre_ping=True,
+            hide_parameters=True,
             pool_recycle=300,
             connect_args=connect_args,
         )
@@ -57,3 +60,25 @@ async def session_scope() -> AsyncIterator[AsyncSession]:
 async def get_db() -> AsyncIterator[AsyncSession]:
     async with sessionmaker()() as s:
         yield s
+
+
+async def validate_database(db: AsyncSession) -> None:
+    environment = get_settings().app_env
+    if environment == "development":
+        return
+    trial = User.email.ilike("%@practice.invalid")
+    if environment == "practice":
+        unowned = ~select(PracticeWorkspace.org_id).where(PracticeWorkspace.org_id == Organization.id).exists()
+        if (await db.scalar(select(Organization.id).where(unowned).limit(1)) or
+                await db.scalar(select(User.id).where(~trial).limit(1)) or
+                await db.scalar(select(Patient.id).where(Patient.synthetic.is_(False)).limit(1))):
+            raise RuntimeError("Practice cannot use a clinic or development database.")
+    elif (await db.scalar(select(PracticeWorkspace.org_id).limit(1)) or
+          await db.scalar(select(Appointment.id).where(Appointment.synthetic.is_(True)).limit(1)) or
+          await db.scalar(select(User.id).where(or_(trial, User.email.ilike("%@demo.kiro"))).limit(1)) or
+          await db.scalar(select(Patient.id).where(Patient.synthetic.is_(True)).limit(1))):
+        raise RuntimeError("Production cannot use a practice or development database.")
+    for key in ("clock", "faults", "seeded_demo"):
+        row = await db.get(AppState, key)
+        if row and row.value and (key != "clock" or row.value.get("mode") != "real"):
+            raise RuntimeError("Development data or simulation controls remain in this database.")

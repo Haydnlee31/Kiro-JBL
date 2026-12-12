@@ -3,7 +3,7 @@
 // The ping also drives presence on the server (a nurse with no socket is "offline").
 import { useEffect, useRef, useState } from "react";
 import type { EventEnvelope } from "@kiro/contracts";
-import { api, ApiError } from "./api";
+import { api, ApiError, reportSessionIssue } from "./api";
 
 export type StreamStatus = "connecting" | "open" | "reconnecting" | "unauthenticated";
 
@@ -127,11 +127,11 @@ export class EventStream {
       }
     };
     ws.onclose = (ev) => {
+      if (this.ws !== ws) return;
       if (this.pingTimer) clearInterval(this.pingTimer);
-      if (this.ws === ws) this.ws = null;
+      this.ws = null;
       if (this.stopped) return;
-      // 4001 (ticket rejected) also retries: the next ticket request returns 401 if the session is gone.
-      void ev;
+      if (ev.code === 4001) reportSessionIssue("verify");
       this.scheduleRetry();
     };
     ws.onerror = () => {
@@ -170,7 +170,7 @@ export class EventStream {
 }
 
 /** One stream per page. `onMessage` is kept in a ref so callers can pass inline handlers. */
-export function useEventStream(enabled: boolean, onMessage: Listener) {
+export function useEventStream(onMessage: Listener) {
   const streamRef = useRef<EventStream | null>(null);
   const handlerRef = useRef(onMessage);
   const [status, setStatus] = useState<StreamStatus>("connecting");
@@ -178,7 +178,6 @@ export function useEventStream(enabled: boolean, onMessage: Listener) {
     handlerRef.current = onMessage;
   });
   useEffect(() => {
-    if (!enabled) return;
     const s = new EventStream();
     streamRef.current = s;
     const off1 = s.on((m) => handlerRef.current(m));
@@ -190,6 +189,6 @@ export function useEventStream(enabled: boolean, onMessage: Listener) {
       s.stop();
       streamRef.current = null;
     };
-  }, [enabled]);
+  }, []);
   return { stream: streamRef, status };
 }

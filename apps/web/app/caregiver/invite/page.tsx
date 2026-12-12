@@ -17,7 +17,8 @@ export default function FamilyInvitation() {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reload, setReload] = useState(0);
-  const [create, setCreate] = useState(true);
+  const [create, setCreate] = useState(false);
+  const [signupAllowed, setSignupAllowed] = useState(false);
   const [zh, setZh] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -40,8 +41,13 @@ export default function FamilyInvitation() {
     window.addEventListener("hashchange", read);
     setLoading(true);
     setLoadFailed(false);
-    api.me().then((identity) => {
+    api.signInOptions().then((options) => {
       if (!current) return;
+      setSignupAllowed(options.caregiver_signup);
+      setCreate(options.caregiver_signup);
+      return api.me();
+    }).then((identity) => {
+      if (!current || !identity) return;
       setCsrfToken(identity.csrf_token);
       setMe(identity);
       if (identity.preferred_language === "zh") setZh(true);
@@ -128,9 +134,11 @@ export default function FamilyInvitation() {
           ) : <>
             <CaregiverAccountForm create={create} t={t} busy={busy} onSubmit={join}
               submitLabel={create ? t("Create account and request connection", "创建账号并请求关联") : t("Sign in and request connection", "登录并请求关联")} />
-            <Button variant="ghost" disabled={busy} className="mt-3 min-h-11 w-full" onClick={() => { setCreate(!create); setError(""); }}>
-              {create ? t("I already have an account", "我已有账号") : t("Create a caregiver account", "创建家属账号")}
-            </Button>
+            {signupAllowed ? (
+              <Button variant="ghost" disabled={busy} className="mt-3 min-h-11 w-full" onClick={() => { setCreate(!create); setError(""); }}>
+                {create ? t("I already have an account", "我已有账号") : t("Create a caregiver account", "创建家属账号")}
+              </Button>
+            ) : <p className="mt-4 text-muted">{t("Need a verified family account? Contact the clinic.", "需要经过验证的家属账号？请联系诊所。")}</p>}
           </>}
          </>}
       </section>

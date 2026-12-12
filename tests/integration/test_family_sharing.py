@@ -1,6 +1,7 @@
 """Prospective grants, separate shared categories, and reviewed release over the actual HTTP paths."""
 
-from test_family_voice import caregiver, link_pair, ok
+import pytest
+from family_helpers import caregiver, link_pair, ok
 
 SESSIONS = "/v1/companion/sessions"
 
@@ -14,17 +15,50 @@ async def grants(patient, link, **values):
     )
 
 
-async def enter(patient, link, agent):
+async def enter(patient, link, agent, *, mode="text"):
     return await patient.post(
         SESSIONS,
         {
             "family_agent_id": agent["id"],
             "acknowledge_ai": True,
-            "mode": "text",
+            "mode": mode,
             "expected_agent_version": agent["version"],
             "expected_link_version": link["version"],
         },
     )
+
+
+@pytest.mark.parametrize("withdrawal", ["unlink", "delete_agent", "disable_agent"])
+async def test_family_chat_is_text_only_and_stops_on_withdrawal(login, withdrawal):
+    patient = await login("lin")
+    async with caregiver("Mei") as member:
+        link, agent = await link_pair(patient, member)
+        rejected = await enter(patient, link, agent, mode="voice")
+        assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "family_text_only"
+        detail = ok(await enter(patient, link, agent))
+        assert detail["media"] is None and detail["session"]["mode"] == "text"
+        session_url = f"{SESSIONS}/{detail['session']['id']}"
+        assert (await patient.post(session_url + "/media-token")).status_code == 503
+        agent_url = f"/v1/family/agents/{agent['id']}"
+        if withdrawal == "unlink":
+            ok(
+                await patient.post(
+                    f"/v1/family/links/{link['id']}/revoke", {"expected_version": link["version"]}
+                )
+            )
+        elif withdrawal == "delete_agent":
+            response = await member.http.request(
+                "DELETE",
+                agent_url,
+                headers={"x-kiro-csrf": member.me["csrf_token"]},
+                json={"expected_version": agent["version"]},
+            )
+            assert response.status_code == 204
+        else:
+            ok(await member.patch(agent_url, {"expected_version": agent["version"], "enabled": False}))
+        assert ok(await patient.get(session_url))["session"]["status"] == "ended"
+        assert (await patient.post(session_url + "/messages", {"text": "Hello"})).status_code == 409
+        assert (await enter(patient, link, agent)).status_code == 404
 
 
 async def test_only_patient_reviewed_recap_is_shared_and_regrant_is_prospective(login):

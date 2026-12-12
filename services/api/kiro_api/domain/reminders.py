@@ -27,12 +27,13 @@ from ..models import (
     Approval,
     Conversation,
     OutboxItem,
-    PatientRecordFact,
     Patient,
+    PatientRecordFact,
     ReminderOccurrence,
     ReminderSchedule,
 )
 from ..serial import reminder_out
+from .practice import active_workspace
 from .scheduling import fmt_local
 
 MAX_DAYS = 92
@@ -229,16 +230,21 @@ async def tick(limit: int = 50) -> int:
     catchup = timedelta(minutes=get_settings().reminder_catchup_minutes)
     async with session_scope() as db:
         t = await now(db)
-        ids = list((await db.execute(
-            select(ReminderSchedule.id).where(ReminderSchedule.status == "approved", ReminderSchedule.next_due_at <= t)
-            .limit(limit))).scalars())
+        ids = list(await db.scalars(select(ReminderSchedule.id).where(
+            ReminderSchedule.status == "approved", ReminderSchedule.next_due_at <= t,
+            active_workspace(Patient, ReminderSchedule.patient_id),
+        ).limit(limit)))
     for sid in ids:
         async with session_scope() as db:
             t = await now(db)
             peek = await db.get(ReminderSchedule, sid)
+            if peek is None:
+                continue
             current = await source_is_current(db, peek.source_kind, peek.source_id, peek.source_version, lock=True)
-            r = (await db.execute(select(ReminderSchedule).where(ReminderSchedule.id == sid, ReminderSchedule.status == "approved")
-                                  .with_for_update(skip_locked=True))).scalar_one_or_none()
+            r = await db.scalar(select(ReminderSchedule).where(
+                ReminderSchedule.id == sid, ReminderSchedule.status == "approved",
+                active_workspace(Patient, ReminderSchedule.patient_id),
+            ).with_for_update(skip_locked=True))
             if r is None or r.next_due_at is None or r.next_due_at > t:
                 continue
             if not current:

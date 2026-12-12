@@ -19,15 +19,15 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-import asyncpg
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
-from .auth import accessible_conversation_ids, verify_ws_ticket
+from .auth import accessible_conversation_ids, enabled_account, verify_ws_ticket
 from .config import get_settings
 from .core import EVENT_CHANNEL, event_envelope
 from .db import sessionmaker
 from .models import AuthSession, Event, User
+from .notifications import NotificationListener
 
 log = logging.getLogger("kiro.ws")
 router = APIRouter()
@@ -52,55 +52,57 @@ class Conn:
 class Hub:
     def __init__(self) -> None:
         self.conns: set[Conn] = set()
-        self._pg: asyncpg.Connection | None = None
+        self.listener = NotificationListener(EVENT_CHANNEL, self._notify, self._resync)
         self._task: asyncio.Task | None = None
-        self._listen_task: asyncio.Task | None = None
-        self._notify_q: asyncio.Queue[str] = asyncio.Queue()
+        self._notify_q: asyncio.Queue[str | None] = asyncio.Queue(maxsize=4096)
 
     async def start(self) -> None:
+        if self._task is not None:
+            return
+        self._notify_q = asyncio.Queue(maxsize=4096)
+        await self.listener.start()
         self._task = asyncio.create_task(self._pump())
-        dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-        try:
-            self._pg = await asyncpg.connect(dsn)
-            await self._pg.add_listener(EVENT_CHANNEL, lambda *a: self._notify_q.put_nowait(a[3]))
-        except Exception as e:
-            log.warning("PG LISTEN initial connect deferred (%s); retrying in background", type(e).__name__)
-            self._listen_task = asyncio.create_task(self._retry_listener(dsn))
 
-    async def _retry_listener(self, dsn: str) -> None:
-        delay = 2.0
-        while True:
-            await asyncio.sleep(delay)
-            try:
-                self._pg = await asyncpg.connect(dsn)
-                await self._pg.add_listener(EVENT_CHANNEL, lambda *a: self._notify_q.put_nowait(a[3]))
-                log.info("PG LISTEN connected")
-                return
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                log.warning("PG LISTEN retry failed (%s); next in %.0fs", type(e).__name__, delay)
-                delay = min(delay * 1.5, 15.0)
+    def _notify(self, _connection, _pid, _channel, payload: str) -> None:
+        if self._notify_q.full():
+            self._resync()
+        else:
+            self._notify_q.put_nowait(payload)
+
+    def _resync(self) -> None:
+        while not self._notify_q.empty():
+            self._notify_q.get_nowait()
+        self._notify_q.put_nowait(None)
 
     async def stop(self) -> None:
-        if self._listen_task:
-            self._listen_task.cancel()
+        await self.listener.stop()
         if self._task:
             self._task.cancel()
-        if self._pg:
-            await self._pg.close()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    async def _replay_clients(self) -> None:
+        await asyncio.gather(*(connection.ws.close(code=4008) for connection in tuple(self.conns)),
+                             return_exceptions=True)
 
     async def _pump(self) -> None:
         while True:
             msg = await self._notify_q.get()
+            if msg is None:
+                await self._replay_clients()
+                continue
             try:
                 conv_s, seq_s = msg.split(":")
                 conv_id = uuid.UUID(conv_s)
+                sequence = int(seq_s)
+            except ValueError:
+                continue
+            try:
                 if not any(conv_id in c.subscribed for c in self.conns):
                     continue
                 async with sessionmaker()() as db:
                     ev = (await db.execute(select(Event).where(Event.conversation_id == conv_id,
-                                                               Event.sequence == int(seq_s)))).scalar_one_or_none()
+                                                               Event.sequence == sequence))).scalar_one_or_none()
                 if ev is None:
                     continue
                 env = {"type": "event", "event": event_envelope(ev)}
@@ -111,7 +113,8 @@ class Hub:
                         except asyncio.QueueFull:
                             await c.ws.close(code=4008)  # slow consumer: client reconnects and replays
             except Exception:
-                log.exception("event pump error")
+                log.exception("Event delivery interrupted; refreshing subscriptions")
+                self._resync()
 
 
 hub = Hub()
@@ -127,8 +130,10 @@ async def _sender(conn: Conn) -> None:
             query = select(User).join(AuthSession, AuthSession.user_id == User.id).where(
                 User.id == conn.user_id, AuthSession.id == conn.session_id, AuthSession.expires_at > datetime.now(UTC))
             # Serialize a presence update with a simultaneous logout from this browser.
+            if heartbeat:
+                await db.get(User, conn.user_id, with_for_update=True)
             user = await db.scalar(query.with_for_update(of=AuthSession) if heartbeat else query)
-            if not user or user.role != conn.role:
+            if not user or user.role != conn.role or not enabled_account(user):
                 await conn.ws.close(code=4001)
                 return
             if heartbeat:
@@ -157,9 +162,9 @@ async def events(ws: WebSocket, ticket: str = "") -> None:
         return
     user_id, session_id = ids
     async with sessionmaker()() as db:
+        user = await db.get(User, user_id, with_for_update=True)
         sess = await db.get(AuthSession, session_id, with_for_update=True)
-        user = await db.get(User, user_id)
-        if sess is None or user is None or sess.user_id != user.id or sess.expires_at < datetime.now(UTC):
+        if not sess or not user or not enabled_account(user) or sess.user_id != user.id or sess.expires_at < datetime.now(UTC):
             await ws.close(code=4001)
             return
         conv_ids = set(await accessible_conversation_ids(db, user))

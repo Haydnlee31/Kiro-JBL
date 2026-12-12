@@ -334,7 +334,7 @@ function ClosedSuggestion({ s, who }: { s: Suggestion; who: string }) {
       : s.status === "declined"
         ? `${who} declined`
         : s.status === "failed"
-          ? "Slot taken · Kiro proposed another"
+          ? "Not confirmed · Check the calendar"
           : s.status === "dismissed"
             ? s.sent_at
               ? "Withdrawn"
@@ -358,7 +358,7 @@ function ClosedSuggestion({ s, who }: { s: Suggestion; who: string }) {
         </p>
         {ok && fresh && s.reminder_plan.length > 0 && (
           <p className="nums mt-0.5 text-caption text-muted" data-testid="reminder-plan">
-            Reminders on ·{" "}
+            Reminder plan ·{" "}
             {s.reminder_plan
               .map((r) => `${new Date(`${r.local_date}T00:00:00`).toLocaleDateString("en-SG", { weekday: "short" })} ${r.local_time.slice(0, 5)}`)
               .join(", ")}
@@ -394,7 +394,7 @@ function SuggestionStatus({ s, who, action }: { s: Suggestion; who: string; acti
         return (
           <span className="inline-flex items-center gap-2 font-medium text-success">
             <CalendarCheck2 aria-hidden className="size-4" /> Accepted · {s.tool === "cancel" ? "cancelled" : "booked"}
-            {s.reminder_plan.length > 0 && " · reminders on"}
+            {s.reminder_plan.length > 0 && " · reminders planned"}
           </span>
         );
       case "declined":

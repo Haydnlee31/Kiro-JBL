@@ -182,7 +182,7 @@ test.describe("Kiro patient + nurse journeys", () => {
     }
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(card.getByTestId("suggestion-slot")).toContainText(/Thu|Fri|Mon/);
-    await expect(nurse.page.getByTestId("conversation-list").getByTestId("conv-kiro")).toBeVisible();
+    await expect(nurse.page.getByTestId("conv-mdm-lin").getByTestId("conv-kiro")).toBeVisible();
     await nurse.page.screenshot({ path: `${SHOTS}/nurse-suggestion-1440.png` });
 
     // Nothing reaches the patient before the staff tap.
@@ -196,8 +196,9 @@ test.describe("Kiro patient + nurse journeys", () => {
     await expect(patient.page.getByTestId("offer-card")).toHaveCount(offersBefore + 1, { timeout: 20_000 });
     const offer = patient.page.getByTestId("offer-card").last();
     await offer.getByTestId("offer-accept").click();
-    await expect(nurse.page.locator('[data-testid="suggestion-status"][data-status="booked"]').first()).toBeVisible({ timeout: 30_000 });
-    await expect(nurse.page.getByTestId("reminder-plan").first()).toContainText("Reminders on");
+    const booked = nurse.page.locator('[data-testid="suggestion-status"][data-status="booked"]').first();
+    await expect(booked).toBeVisible({ timeout: 30_000 });
+    await expect(booked.getByTestId("reminder-plan")).toContainText("Reminder plan");
     await expect(nurse.page.getByTestId("offer-message").last()).toHaveAttribute("data-status", "booked");
     await nurse.page.screenshot({ path: `${SHOTS}/nurse-booked-1440.png` });
     await patient.ctx.close();

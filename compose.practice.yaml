@@ -1,0 +1,73 @@
+name: kiro-practice
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile.api
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment:
+    APP_ENV: practice
+    DATABASE_URL: postgresql+asyncpg://kiro:${KIRO_TEMP_DB_PASSWORD:?Use scripts/practice.sh}@db:5432/kiro_practice
+    SESSION_SECRET: ${KIRO_TEMP_SESSION_SECRET:?Use scripts/practice.sh}
+    WEB_ORIGIN: ${KIRO_PRACTICE_ORIGIN:-http://localhost:3017}
+    API_BASE_URL: ${KIRO_PRACTICE_API:-http://localhost:8017}
+    WS_PUBLIC_URL: ${KIRO_PRACTICE_WS:-ws://localhost:8017}
+    AI_MODE: mock
+    CALL_MEDIA_PROVIDER: webrtc
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    environment:
+      POSTGRES_USER: kiro
+      POSTGRES_PASSWORD: ${KIRO_TEMP_DB_PASSWORD:?Use scripts/practice.sh}
+      POSTGRES_DB: kiro_practice
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, kiro, -d, kiro_practice]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    <<: *backend
+    command: [alembic, upgrade, head]
+    depends_on:
+      db: { condition: service_healthy }
+  worker:
+    <<: *backend
+    command: [python, -m, kiro_worker]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+  api:
+    <<: *backend
+    ports: ["127.0.0.1:8017:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      worker: { condition: service_started }
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    init: true
+    ports: ["127.0.0.1:3017:8080"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOSTNAME: 0.0.0.0
+      WS_PUBLIC_URL: ${KIRO_PRACTICE_WS:-ws://localhost:8017}
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/api/v1/auth/options').then(async res => {if (!res.ok || !(await res.json()).practice) process.exit(1)})"]
+      interval: 5s
+      timeout: 4s
+      retries: 12

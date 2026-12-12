@@ -319,12 +319,10 @@ export function CompanionScreen({
 }) {
   const t: T = (en, cn) => (zh ? cn : en);
   const ended = session.status === "ended";
-  const familyVoiceAllowed = !familyAgent || (familyAgent.enabled && familyAgent.patient_voice_consent && familyAgent.voice_kind === "personal" && familyAgent.voice_status === "ready");
-  const voiceWanted = session.mode === "voice" && !ended && familyVoiceAllowed;
+  const voiceWanted = !session.family_agent_id && !familyAgent && session.mode === "voice" && !ended;
   const [typing, setTyping] = useState(session.mode === "text");
   const reflectedLight = useRef<HTMLDivElement>(null);
-  const standardKiro = !session.family_agent_id && !familyAgent;
-  const voice = useCompanionVoice(session.id, voiceWanted && !typing, standardKiro);
+  const voice = useCompanionVoice(session.id, voiceWanted && !typing, true);
   const [checkinFinished, setCheckinFinished] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -335,10 +333,9 @@ export function CompanionScreen({
   const urgent = turns.some((x) => x.kind === "safety");
   const activity = sending ? "thinking" : session.activity;
   const avatarState = toAvatarState(activity);
-  const voiceWithdrawn = ended && ["family_voice_revoked", "voice_paused", "voice_deleted"].includes(session.end_reason ?? "");
   const companionName = familyAgent?.name ?? "Kiro";
   const usingVoice = voiceWanted && !typing;
-  const inKiroCall = standardKiro && usingVoice && stage === "chat";
+  const inKiroCall = usingVoice && stage === "chat";
   const callStatus = companionCallStatus(voice, session.voice_status, activity);
   const canListen = callStatus === "listening";
   const callState = callStatus === "speaking" || callStatus === "thinking" || canListen ? callStatus : "idle";
@@ -413,21 +410,10 @@ export function CompanionScreen({
         </header>
 
         {familyAgent && familyLink && refreshFamily && !ended && (
-          <FamilySessionControls
-            agent={familyAgent}
-            link={familyLink}
-            stopAudio={voice.leave}
-            refresh={refreshFamily}
-            t={t}
-          />
+          <FamilySessionControls link={familyLink} refresh={refreshFamily} t={t} />
         )}
         {stage === "wrapup" || (ended && familyAgent) ? (
           <div className="min-h-0 flex-1 overflow-y-auto pb-6">
-            {voiceWithdrawn && (
-              <Notice tone="warn">
-                {t("Voice permission changed. This session ended. You can return home and start a new text chat.", "语音许可发生变化，本次对话已结束。您可以返回主页开始新的文字对话。")}
-              </Notice>
-            )}
             {checkin && !checkinFinished && checkin.status === "in_progress" && hasAny(checkin) ? (
               <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
                 <div className="mb-3 flex items-center gap-3">
@@ -469,7 +455,7 @@ export function CompanionScreen({
                   })}
                 />
               ) : familyAgent ? (
-                <FamilyAvatar state={displayState} size={urgent ? 88 : turns.length > 2 ? 120 : 176} />
+                <FamilyAvatar state={avatarState === "thinking" ? "thinking" : "idle"} size={urgent ? 88 : turns.length > 2 ? 120 : 176} />
               ) : <KiroAvatar
                 state={displayState}
                 size={urgent ? 88 : turns.length > 2 ? 120 : 176}
@@ -488,9 +474,6 @@ export function CompanionScreen({
                 <Notice tone="warn">{t("Your microphone is off, so I can't hear you. You can type instead.", "麦克风没有打开，我听不到您。您可以打字。")}</Notice>
               )}
               {usingVoice && callStatus === "sound-blocked" && <Button size="lg" variant="secondary" onClick={voice.unlock}>{t("Enable sound", "开启声音")}</Button>}
-              {familyAgent && session.voice_status === "unavailable" && (
-                <Notice tone="warn">{t("The family voice is unavailable. You can continue here by text.", "家属声音暂时不可用，您可以继续在这里用文字聊天。")}</Notice>
-              )}
             </div>
 
             {inKiroCall && turns.length > 0 && <div className={styles.transcriptLabel}>{t("Conversation", "对话")}</div>}

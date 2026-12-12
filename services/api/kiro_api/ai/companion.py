@@ -1,4 +1,4 @@
-"""Kiro Companion brain: one structured Gemini 4 Neon call per patient turn.
+"""Kiro Companion brain: one structured request per patient turn.
 
 The model writes the spoken reply AND extracts check-in fields / risk flags in the same strict-JSON response, so a
 turn costs one request. Application code (domain/companion.py) decides what is said: deterministic safety screening
@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from ..config import Settings, get_settings
 from .adapters import AIUnavailable, _structured
 
-COMPANION_PROMPT_VERSION = "companion-v4-gemini"
+COMPANION_PROMPT_VERSION = "companion-v4"
 COMPANION_PROMPT = """You are Kiro, an AI companion offered by the patient's clinic in Singapore, chatting by voice or \
 text with an older adult. You are an AI: not a nurse, doctor, family member or human, and you never claim or imply to \
 be one. You are not their daughter or son and never call yourself that, even if they call you "girl", "dear" or \
@@ -143,15 +143,15 @@ class BrainResult:
     generator: str = ""
 
 
-class GeminiCompanionBrain:
+class LiveCompanionBrain:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.name = f"gemini:{settings.gemini_companion_model}"
+        self.name = settings.model_label("companion")
 
     async def respond(self, ctx: dict) -> BrainResult:
         data = await _structured(
             self.settings,
-            self.settings.gemini_companion_model,
+            self.settings.ai_model("companion"),
             COMPANION_PROMPT,
             ctx,
             COMPANION_SCHEMA,
@@ -270,9 +270,9 @@ def companion_brain(settings: Settings | None = None):
     s = settings or get_settings()
     if s.ai_mode == "mock":
         return MockCompanionBrain()
-    if not s.gemini_api_key:
-        return UnavailableBrain("GEMINI_API_KEY is not configured")
-    return GeminiCompanionBrain(s)
+    if not s.live_ai_configured:
+        return UnavailableBrain("The selected AI provider is not configured")
+    return LiveCompanionBrain(s)
 
 
 def clean_spoken(text: str) -> str:

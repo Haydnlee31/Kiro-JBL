@@ -168,23 +168,15 @@ async def link_out(db: AsyncSession, link: FamilyLink, actor: Actor) -> S.Family
     )
 
 
-async def agent_out(db: AsyncSession, agent: FamilyAgent, actor: Actor) -> S.FamilyAgentOut:
+async def agent_out(db: AsyncSession, agent: FamilyAgent) -> S.FamilyAgentOut:
     cg = await db.get(User, agent.caregiver_id)
-    source = agent.provider_voice_id or agent.enrollment_key
     return S.FamilyAgentOut(
         id=agent.id,
         link_id=agent.link_id,
         name=agent.name,
         caregiver_name=cg.display_name,
         enabled=agent.enabled,
-        patient_voice_consent=agent.patient_voice_consent,
         version=agent.version,
-        voice_version=agent.voice_version,
-        voice_status=agent.voice_status,
-        voice_can_resume=actor.id == agent.caregiver_id
-        and agent.voice_status == "paused"
-        and agent.voice_previously_enabled,
-        voice_kind=("sample" if source.startswith("fixture-") else "personal") if source else None,
     )
 
 

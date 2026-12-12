@@ -8,14 +8,14 @@ from collections import defaultdict
 from contextlib import suppress
 from datetime import UTC, datetime
 
-import asyncpg
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from .auth import verify_ws_ticket
+from .auth import enabled_account, verify_ws_ticket
 from .config import get_settings
 from .db import sessionmaker
 from .domain.family import FAMILY_CHANNEL
 from .models import AuthSession, User
+from .notifications import NotificationListener
 
 router = APIRouter()
 
@@ -23,13 +23,15 @@ router = APIRouter()
 class FamilyHub:
     def __init__(self):
         self.listeners: dict[uuid.UUID, set[asyncio.Event]] = defaultdict(set)
-        self.connection = None
+        self.listener = NotificationListener(FAMILY_CHANNEL, self.wake, self.wake_all)
 
     async def start(self):
-        self.connection = await asyncpg.connect(
-            get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-        )
-        await self.connection.add_listener(FAMILY_CHANNEL, self.wake)
+        await self.listener.start()
+
+    def wake_all(self):
+        for signals in self.listeners.values():
+            for signal in signals:
+                signal.set()
 
     def wake(self, _conn, _pid, _channel, raw):
         try:
@@ -40,9 +42,7 @@ class FamilyHub:
             signal.set()
 
     async def stop(self):
-        if self.connection:
-            await self.connection.close()
-            self.connection = None
+        await self.listener.stop()
 
 
 hub = FamilyHub()
@@ -57,6 +57,7 @@ async def valid_session(user_id, session_id) -> bool:
             and sess.expires_at > datetime.now(UTC)
             and sess.user_id == user_id
             and user
+            and enabled_account(user)
             and user.role in ("caregiver", "patient")
         )
 

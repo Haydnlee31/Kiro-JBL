@@ -18,7 +18,6 @@ from ..db import get_db
 from ..domain import companion as C
 from ..models import CheckIn, CompanionAlert, CompanionMemory, CompanionSession, CompanionTurn, Nudge, Patient
 from ..serial import alert_out, checkin_out, nudge_out, session_out, turn_out
-from ..tasks import spawn
 
 router = APIRouter(prefix="/v1", tags=["companion"])
 
@@ -29,29 +28,21 @@ def _patient_only(actor: Actor) -> uuid.UUID:
     return actor.user.patient_id
 
 
-async def _media_token(db: AsyncSession, sess: CompanionSession, actor: Actor) -> S.MediaTokenOut | None:
+def _media_token(sess: CompanionSession, actor: Actor) -> S.MediaTokenOut | None:
     from ..rtc import mint_media_token
 
     s = get_settings()
-    if sess.mode != "voice" or not s.media_configured:
+    if sess.family_agent_id is not None or sess.mode != "voice" or not s.media_configured:
         return None
     if actor.role != "patient" or sess.user_id != actor.id or sess.patient_id != actor.user.patient_id:
         raise not_found()
-    family = sess.family_agent_id is not None
-    if family:
-        from ..ai.inworld import family_voice
-        agent = await C.family.active_agent(db, sess.id, voice=True)
-        if agent is None:
-            raise conflict("family_voice_withdrawn", "This family voice is no longer available.")
-        if not s.live_ai_configured or family_voice(agent.provider_voice_id, s) is None:
-            return None
     identity = f"user:{actor.id}"
-    ttl = min(s.media_token_ttl_s, 60) if family else s.media_token_ttl_s
+    ttl = s.media_token_ttl_s
     token = mint_media_token(
         room=sess.room_name,
         identity=identity,
-        name=actor.user.display_name,
-        metadata={"role": actor.role, "companion_session_id": str(sess.id)},
+        name="",
+        metadata={"role": actor.role, "companion_session_id": str(sess.id), "session_id": str(actor.session.id)},
         ttl_s=ttl,
     )
     return S.MediaTokenOut(url=s.ws_public_url, token=token, room=sess.room_name, identity=identity,
@@ -143,7 +134,7 @@ async def update_profile(req: S.CompanionProfileUpdate, actor: Actor = Depends(c
 @router.post("/companion/sessions", response_model=S.CompanionSessionDetail)
 async def start(req: S.StartCompanionRequest, actor: Actor = Depends(current_actor), db: AsyncSession = Depends(get_db)):
     sess, _ = await C.start_session(db, actor, **req.model_dump())
-    media = await _media_token(db, sess, actor)
+    media = _media_token(sess, actor)
     await db.commit()
     return S.CompanionSessionDetail(session=session_out(sess), turns=await _turns(db, sess.id), media=media)
 
@@ -161,7 +152,7 @@ async def media_token(session_id: uuid.UUID, actor: Actor = Depends(current_acto
     sess = await _own_session(db, actor, session_id)
     if sess.status != "active":
         raise conflict("session_ended", "This conversation has ended.")
-    tok = await _media_token(db, sess, actor)
+    tok = _media_token(sess, actor)
     if tok is None:
         raise AppError(503, "media_unavailable", "Voice is not available. You can type to Kiro instead.")
     return tok
@@ -189,15 +180,7 @@ async def end(session_id: uuid.UUID, actor: Actor = Depends(current_actor), db: 
     sess = await _own_session(db, actor, session_id, lock=True)
     sess = await C.end_session(db, sess, "ended_by_patient")
     await db.commit()
-    if not sess.family_agent_id:  # family rooms are retired on commit by the domain
-        spawn(_delete_room(sess.room_name))
     return session_out(sess)
-
-
-async def _delete_room(room: str) -> None:
-    from .calls import _delete_room as delete
-
-    await delete(room, grace_s=1.0)
 
 
 @router.post("/checkins/{checkin_id}/confirm", response_model=S.CheckInOut)

@@ -169,6 +169,7 @@ export function StaffMessage({ m, myId, c }: { m: Message; myId: string; c: Conv
             {showAlt ? showAlt.text : <Marked text={primary} spans={tr?.clarification_needed && primaryLang === "en" ? tr.uncertain_spans : null} />}
           </p>
           {translating && <p className="anim-pulse mt-1 text-[12px] text-muted">Translating…</p>}
+          {fromPatient && tr?.status === "unavailable" && <p className="mt-1 text-[12px] text-muted">Original message · translation unavailable</p>}
         </div>
         <div className={cx("mt-1 flex items-center gap-1.5 px-1 text-[12px] text-muted", !fromPatient && "flex-row-reverse")} data-testid={alt?.kind === "translated" ? "message-translation" : undefined}>
           <span>{time}</span>

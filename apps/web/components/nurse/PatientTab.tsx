@@ -12,6 +12,7 @@ const fmtDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-S
 
 export function PatientTab({
   conv,
+  canSchedule,
   ctx,
   error,
   reminders,
@@ -20,6 +21,7 @@ export function PatientTab({
   onRetry,
 }: {
   conv: Conversation;
+  canSchedule: boolean;
   ctx: PatientContext | null;
   error: string | null;
   reminders: Reminder[];
@@ -63,13 +65,14 @@ export function PatientTab({
   }
 
   const facts = ctx.facts.filter((f) => f.status === "active");
-  const upcoming = ctx.appointments.filter((a) => a.status !== "cancelled").sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  const upcoming = ctx.appointments.filter((a) => a.status === "booked" && Date.parse(a.starts_at) > Date.now()).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
   const activeReminders = reminders.filter((r) => r.status === "approved" || r.status === "active");
 
   return (
     <div className="flex flex-col gap-6" data-testid="patient-context">
       <SlotPicker
-        open={!!picking}
+        open={canSchedule && !!picking}
+        timezone={ctx.timezone}
         convId={conv.id}
         title={picking?.tool === "book" ? "New appointment" : "Reschedule"}
         onClose={() => setPicking(null)}
@@ -92,20 +95,25 @@ export function PatientTab({
           <h3 id="pt-appts" className="text-caption font-medium text-muted">
             Appointments
           </h3>
-          <Button
-            size="xs"
-            variant="ghost"
-            className="-mr-2 ml-auto"
-            icon={<CalendarPlus aria-hidden />}
-            disabled={busy || hasOpenSuggestion}
-            onClick={() => setPicking({ tool: "book" })}
-            data-testid="new-appointment"
-          >
-            New appointment…
-          </Button>
+          {canSchedule && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="-mr-2 ml-auto"
+              icon={<CalendarPlus aria-hidden />}
+              disabled={busy || hasOpenSuggestion}
+              onClick={() => setPicking({ tool: "book" })}
+              data-testid="new-appointment"
+            >
+              New appointment…
+            </Button>
+          )}
         </div>
+        <p className="mb-2 text-caption text-muted">
+          {canSchedule ? "Changes apply only to the Kiro calendar. Other calendars are not updated." : "Scheduling is off. Contact the clinic to confirm or change a time."}
+        </p>
         {upcoming.length === 0 ? (
-          <p className="text-sm text-muted">No appointments.</p>
+          <p className="text-sm text-muted">No upcoming appointments in Kiro.</p>
         ) : (
           <ul className="flex flex-col divide-y divide-line rounded-xl border border-line bg-surface">
             {upcoming.map((a) => {
@@ -123,7 +131,7 @@ export function PatientTab({
                       {a.kind} · {personName(a.clinician)}
                     </p>
                   </div>
-                  <Menu
+                  {canSchedule && <Menu
                     label="Appointment actions"
                     trigger={(t) => (
                       <IconButton {...t} label={`Change ${a.kind}`} size="sm" disabled={busy || hasOpenSuggestion}>
@@ -137,7 +145,7 @@ export function PatientTab({
                     <MenuItem danger onSelect={() => void suggest("cancel", a.id)}>
                       Cancel…
                     </MenuItem>
-                  </Menu>
+                  </Menu>}
                 </li>
               );
             })}
@@ -200,7 +208,7 @@ export function PatientTab({
   );
 }
 
-function SlotPicker({ open, convId, title, onClose, onPick }: { open: boolean; convId: string; title: string; onClose: () => void; onPick: (s: Slot) => void }) {
+function SlotPicker({ open, convId, timezone, title, onClose, onPick }: { open: boolean; convId: string; timezone: string; title: string; onClose: () => void; onPick: (s: Slot) => void }) {
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -213,17 +221,17 @@ function SlotPicker({ open, convId, title, onClose, onPick }: { open: boolean; c
       .catch((e) => setErr(e instanceof Error ? e.message : "Couldn't load free times"));
   }, [open, convId]);
   return (
-    <Dialog open={open} onClose={onClose} title={title} description="Pick a time. Kiro prepares the offer; you send it to the patient." size="sm">
+    <Dialog open={open} onClose={onClose} title={title} description={`Pick a time in ${timezone}. Kiro prepares the offer for you to send.`} size="sm">
       {err ? (
         <p className="text-sm text-danger">{err}</p>
       ) : !slots ? (
         <Spinner label="Loading free times" />
       ) : slots.length === 0 ? (
-        <p className="text-sm text-muted">No free times in the next 30 days.</p>
+        <p className="text-sm text-muted">No free times in the next 21 days.</p>
       ) : (
         <ul className="-mx-2 flex flex-col">
-          {slots.slice(0, 12).map((o) => {
-            const p = slotParts(o.starts_at, o.ends_at);
+          {slots.map((o) => {
+            const p = slotParts(o.starts_at, o.ends_at, timezone);
             return (
               <li key={o.id}>
                 <button type="button" onClick={() => onPick(o)} className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-sunken" data-testid="pick-slot">

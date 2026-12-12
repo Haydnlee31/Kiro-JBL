@@ -1,11 +1,9 @@
-#!/usr/bin/env bash
-# Cloud entrypoint: migrate, seed synthetic demo data once, then run the API and the worker together.
-# If either process exits, the container exits so the platform restarts it.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-alembic upgrade head
-python -m kiro_api.seed --if-empty
-uvicorn kiro_api.main:app --host 0.0.0.0 --port "${PORT:-8000}" --proxy-headers --forwarded-allow-ips='*' &
-python -m kiro_worker &
-wait -n
-exit 1
+#!/bin/sh
+set -eu
+case "${APP_ENV:-}" in
+  production|practice) ;;
+  *) echo 'The service image requires APP_ENV=production or practice.' >&2; exit 1 ;;
+esac
+exec uvicorn kiro_api.main:app --host 0.0.0.0 --port "${PORT:-8000}" \
+  --workers 1 --no-access-log --no-server-header --no-proxy-headers \
+  --ws-max-size 65536 --ws-max-queue 16 --timeout-graceful-shutdown 20

@@ -2,10 +2,9 @@
 
 Hybrid stages:
 1. `prefilter(text)`: cheap deterministic EN + Chinese + Malay keyword screen.
-2. Gemini Decisions API (`screen_appointment_intent`, `gemini-decision-1`, 0 output tokens) in live mode to confirm
-   scheduling intent across nuanced phrasing before calling Gemini 4 Neon.
+2. `screen_appointment_intent` to avoid unnecessary live extraction requests.
 3. Structured slot & quote extraction over the recent window: `MockIntentExtractor` (regex, deterministic, used in
-   mock mode and fallback) or `GeminiIntentExtractor` (`gemini-4-neon`, strict JSON).
+   mock mode and fallback) or `LiveIntentExtractor` (strict JSON).
 
 The output is a *proposal for staff*. Application code validates every field and nothing reaches the patient without a
 staff tap.
@@ -232,7 +231,6 @@ class MockIntentExtractor:
         )
 
 
-# ---------------------------------------------------------------- Gemini 4 Neon + Decisions API extractor
 
 INTENT_PROMPT = """You detect appointment requests for a clinic's care team. You never talk to the patient.
 Input: today's local date/weekday, the patient's booked appointments (ids), the recent conversation turns (oldest
@@ -283,14 +281,13 @@ def _d(v: str | None) -> date | None:
         return None
 
 
-class GeminiIntentExtractor:
+class LiveIntentExtractor:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.name = f"gemini:{settings.gemini_orchestrator_model}"
+        self.name = settings.model_label("orchestrator")
 
     async def extract(self, ctx: dict) -> Intent:
         trig = ctx["trigger"]
-        # Stage 1: fast Decisions API gate (0 output tokens) to skip non-actionable turns cheaply.
         decision = await screen_appointment_intent(trig.get("text") or "", trig.get("english"), self.settings)
         if decision is not None and not decision.has_intent and decision.confidence >= 0.75:
             return Intent(
@@ -300,10 +297,9 @@ class GeminiIntentExtractor:
                 generator=decision.provider,
             )
 
-        # Stage 2: Gemini 4 Neon structured extraction for exact slot preferences, appointment_id, and quote.
         data = await _structured(
             self.settings,
-            self.settings.gemini_orchestrator_model,
+            self.settings.ai_model("orchestrator"),
             INTENT_PROMPT,
             ctx,
             INTENT_SCHEMA,
@@ -327,7 +323,7 @@ class GeminiIntentExtractor:
         quote = data.get("quote") or ""
         if not quote or quote not in trig_text:
             quote = trig_text[:200]
-        gen = f"{self.name}+{self.settings.gemini_decision_model}" if decision else self.name
+        gen = f"{self.name}+{self.settings.ai_model('decision')}" if decision else self.name
         return Intent(
             intent=data["intent"],
             appointment_id=data.get("appointment_id"),
@@ -342,7 +338,7 @@ class GeminiIntentExtractor:
 def intent_extractor(settings: Settings | None = None):
     s = settings or get_settings()
     if s.live_ai_configured:
-        return GeminiIntentExtractor(s)
+        return LiveIntentExtractor(s)
     return MockIntentExtractor()
 
 

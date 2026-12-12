@@ -1,16 +1,17 @@
 "use client";
 // Care-team console: Inbox · Conversation · Kiro. Kiro works proactively in the background (suggestions, notes);
 // the nurse talks to the patient and taps once to send what Kiro prepared.
-import { ArrowLeft, Check, Mic, PhoneCall, PhoneOutgoing, WifiOff } from "lucide-react";
+import { ArrowLeft, Check, PhoneCall, PhoneOutgoing, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Call, Conversation, PatientContext, Suggestion } from "@kiro/contracts";
-import { acceptRinging, api, ApiError, request } from "@/lib/api";
+import { acceptRinging, api, ApiError } from "@/lib/api";
 import { useCallMedia } from "@/lib/call";
 import { useEventStream } from "@/lib/events";
 import { agoShort, endReasonLabel, languageName, personName, slotParts } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { SessionGate, type SessionProps } from "@/lib/session";
 import { Store, TERMINAL_CALL, sortedMessages, sortedSegments, sortedSuggestions, useConv } from "@/lib/store";
 import { useIncomingCue } from "../Captions";
+import { PracticeBar } from "../PracticeBar";
 import { KiroAvatar } from "../brand/KiroAvatar";
 import { KiroLogo } from "../brand/Logo";
 import { Avatar, Button, EmptyState, IconButton, Notice, Skeleton, cx, useToast } from "../ui";
@@ -18,7 +19,6 @@ import { IncomingCalls, LiveCall } from "./CallPanel";
 import { StaffComposer, Timeline, openReplyDraft } from "./ChatPane";
 import { Inbox } from "./Inbox";
 import { KiroPanel, type PanelTab } from "./KiroPanel";
-import { MyVoiceDialog } from "../MyVoiceDialog";
 import { SettingsMenu } from "./SettingsMenu";
 import { UrgentAlertBanner } from "./WellbeingTab";
 import { useCallPanelData } from "./call/useCallPanelData";
@@ -26,15 +26,11 @@ import { useCallPanelData } from "./call/useCallPanelData";
 const LIVE = ["accepted", "active", "reconnecting"];
 
 export function NurseApp() {
-  const { me, error: sessionError, signOut } = useSession("staff");
-  const [voiceOpen, setVoiceOpen] = useState(false);
-  const [hasVoice, setHasVoice] = useState(false);
-  useEffect(() => {
-    if (!me) return;
-    void request<{ has_voice: boolean }>("GET", "/v1/me/voice")
-      .then((v) => setHasVoice(!!v.has_voice))
-      .catch(() => {});
-  }, [me]);
+  return <SessionGate area="staff" workspace={NurseWorkspace} />;
+}
+
+function NurseWorkspace({ me, signOut, leave }: SessionProps) {
+  const canSchedule = me.capabilities.includes("schedule");
   const { toast } = useToast();
   const store = useMemo(() => {
     const s = new Store();
@@ -77,7 +73,7 @@ export function NurseApp() {
         api.messages(id),
         api.calls(id),
         api.callbacks(id),
-        api.suggestions(id).catch(() => []),
+        canSchedule ? api.suggestions(id).catch(() => []) : [],
         api.drafts(id).catch(() => []),
         api.reminders(id).catch(() => []),
       ]);
@@ -93,7 +89,7 @@ export function NurseApp() {
         .catch(() => {})
         .finally(() => setInsightsLoading(false));
     },
-    [store],
+    [store, canSchedule],
   );
 
   const convName = (id: string) => personName(convsRef.current?.find((x) => x.id === id)?.patient.display_name) || "Patient";
@@ -123,18 +119,19 @@ export function NurseApp() {
         const when = s.starts_at ? slotParts(s.starts_at, s.ends_at, s.timezone) : null;
         toast({
           title: `${who} accepted`,
-          description: s.tool === "cancel" ? "Appointment cancelled." : `Booked${when ? ` ${when.day}, ${when.time}` : ""}. Reminders are on.`,
+          description: s.tool === "cancel" ? "Cancelled in Kiro." : `Booked in Kiro${when ? ` ${when.day}, ${when.time}` : ""}.`,
           tone: "success",
         });
       } else if (s.status === "declined") toast({ title: `${who} declined the new time`, description: "Kiro will pick up anything they ask next." });
     }
   }
 
-  const { stream, status: streamStatus } = useEventStream(!!me, (m) => {
+  const { stream, status: streamStatus } = useEventStream((m) => {
     if (m.kind === "event") {
       const ev = m.event;
       const ty = ev.type;
       if (ty === "suggestion.updated") {
+        if (!canSchedule) return;
         const s = (ev.payload as { suggestion: Suggestion }).suggestion;
         const prev = store.conv(s.conversation_id).suggestions[s.id];
         store.apply(ev);
@@ -164,7 +161,6 @@ export function NurseApp() {
 
   // initial load: track every conversation BEFORE fetching snapshots
   useEffect(() => {
-    if (!me) return;
     (async () => {
       try {
         const list = await api.conversations();
@@ -176,7 +172,7 @@ export function NurseApp() {
         setLoadErr(e instanceof Error ? e.message : "Couldn't load conversations");
       }
     })();
-  }, [me, store, stream]);
+  }, [store, stream]);
 
   const loadCtx = useCallback(() => {
     if (!conv) return;
@@ -210,18 +206,19 @@ export function NurseApp() {
 
   // ---- calls across all conversations
   const allCalls: Call[] = Object.values(state).flatMap((cs) => Object.values(cs.calls));
-  const incoming = allCalls.filter((x) => x.status === "ringing" && x.callee.id === me?.id).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const incoming = allCalls.filter((x) => x.status === "ringing" && x.callee.id === me.id).sort((a, b) => a.created_at.localeCompare(b.created_at));
   const myCall =
     allCalls
-      .filter((x) => !TERMINAL_CALL.has(x.status) && (x.caller.id === me?.id || (x.callee.id === me?.id && x.status !== "ringing")))
+      .filter((x) => !TERMINAL_CALL.has(x.status) && (x.caller.id === me.id || (x.callee.id === me.id && x.status !== "ringing")))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
-  const iAmCaller = !!myCall && myCall.caller.id === me?.id;
+  const iAmCaller = !!myCall && myCall.caller.id === me.id;
   const shouldJoin = !!myCall && (iAmCaller || LIVE.includes(myCall.status));
-  const media = useCallMedia(myCall, shouldJoin, { meId: me?.id ?? null, onCall: (x) => store.upsertCall(x) });
+  const media = useCallMedia(myCall, shouldJoin, { meId: me.id, onCall: (x) => store.upsertCall(x) });
   const callConvState = useConv(store, myCall?.conversation_id ?? null);
   const segments = useMemo(() => sortedSegments(callConvState, myCall?.id), [callConvState, myCall?.id]);
-  const incomingCue = useIncomingCue(callConvState?.cues ?? [], myCall?.id, me?.id ?? "");
+  const incomingCue = useIncomingCue(callConvState?.cues ?? [], myCall?.id, me.id);
   const callPanelData = useCallPanelData({
+    canSchedule,
     conv: convs?.find((x) => x.id === myCall?.conversation_id) ?? null,
     convState: myCall ? callConvState : null,
     callId: myCall && LIVE.includes(myCall.status) ? myCall.id : null,
@@ -311,15 +308,15 @@ export function NurseApp() {
     return () => document.removeEventListener("keydown", onKey);
   }, [sheetOpen]);
 
-  if (sessionError || loadErr)
+  if (loadErr)
     return (
       <main className="mx-auto max-w-md p-6">
         <Notice tone="danger" title="Something went wrong">
-          {sessionError || loadErr}
+          {loadErr}
         </Notice>
       </main>
     );
-  if (!me || !convs)
+  if (!convs)
     return (
       <main className="flex h-dvh bg-bg" aria-busy="true">
         <div className="hidden w-[300px] flex-col gap-3 border-r border-line p-5 md:flex">
@@ -344,7 +341,7 @@ export function NurseApp() {
   const urgentConversation = liveUrgent?.conversation_id ?? urgentByConversation.find((item) => item.count)?.id;
   const urgentCount = urgentByConversation.reduce((sum, item) => sum + item.count, 0);
   const messages = sortedMessages(c);
-  const suggestions = sortedSuggestions(c);
+  const suggestions = canSchedule ? sortedSuggestions(c) : [];
   const pendingCount = suggestions.filter((s) => s.status === "pending").length;
   const openCallbacks = Object.values(c.callbacks).filter((x) => x.status === "open");
   const callHere = !!myCall && myCall.conversation_id === selectedId;
@@ -356,6 +353,7 @@ export function NurseApp() {
   const panel = conv && (
     <KiroPanel
       conv={conv}
+      canSchedule={canSchedule}
       tab={tab}
       onTab={setTab}
       suggestions={suggestions}
@@ -375,7 +373,9 @@ export function NurseApp() {
   );
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-bg">
+    <div className="flex h-dvh flex-col overflow-hidden bg-bg">
+      <PracticeBar me={me} leave={leave} />
+      <div className={cx("flex min-h-0 flex-1 overflow-hidden", !me.practice_expires_at && "safe-top")}>
       {/* ---------------------------------------------------------------- inbox */}
       <aside
         aria-label="Inbox"
@@ -393,24 +393,8 @@ export function NurseApp() {
                 {streamStatus === "open" ? "Connected" : "Connecting"}
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => setVoiceOpen(true)}
-              data-testid="staff-clone-voice-btn"
-              title="Clone your voice for live call translation"
-              className={cx(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-colors",
-                hasVoice
-                  ? "border-success/30 bg-success-soft text-success hover:opacity-90"
-                  : "border-line-strong bg-surface text-ink hover:bg-sunken",
-              )}
-            >
-              {hasVoice ? <Check aria-hidden className="size-3.5" /> : <Mic aria-hidden className="size-3.5" />}
-              <span>{hasVoice ? "My voice" : "Clone voice"}</span>
-            </button>
             <SettingsMenu me={me} onSignOut={() => void signOut()} />
           </div>
-          <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} onChanged={setHasVoice} />
         </div>
         <div className="flex items-baseline gap-2 px-5 pt-3 pb-2">
           <h1 className="text-title font-semibold tracking-tight text-ink">Inbox</h1>
@@ -542,6 +526,7 @@ export function NurseApp() {
         <LiveCall
           key={myCall.id}
           call={myCall}
+          captionsAllowed={me.capabilities.includes("live_captions")}
           myId={me.id}
           media={media}
           segments={segments}
@@ -559,6 +544,7 @@ export function NurseApp() {
           error={incoming.some((c) => c.id === callError?.id) ? callError?.message : null}
           onAccept={accept} onDecline={decline} />
       )}
+      </div>
     </div>
   );
 }

@@ -11,7 +11,6 @@ import {
   type FamilyInvite,
   type FamilyLink,
   type UiText,
-  type VoiceCapabilities,
 } from "@/lib/family";
 import { ApiError } from "@/lib/api";
 import type { CompanionSessionDetail } from "@kiro/contracts";
@@ -147,7 +146,6 @@ export function PatientFamilySettings({
               <PatientLink
                 key={l.id}
                 link={l}
-                agent={home.agents.find((a) => a.link_id === l.id)}
                 refresh={refresh}
                 t={t}
               />
@@ -161,12 +159,10 @@ export function PatientFamilySettings({
 }
 function PatientLink({
   link,
-  agent,
   refresh,
   t,
 }: {
   link: FamilyLink;
-  agent?: FamilyAgent;
   refresh: () => Promise<void>;
   t: UiText;
 }) {
@@ -232,26 +228,12 @@ function PatientLink({
               />
             ))}
           </div>
-          {agent && (agent.patient_voice_consent || (agent.voice_kind === "personal" && agent.voice_status === "ready")) && (
-            <Switch
-              labelPosition="start"
-              checked={agent.patient_voice_consent}
-              label={t("Allow this companion voice", "允许使用此助手声音")}
-              description={t("You can still type with voice turned off.", "关闭语音后，您仍可以打字。")}
-              size="lg"
-              disabled={busy}
-              onChange={(v) => void run(() => familyApi.voiceConsent(agent, v))}
-            />
-          )}
         </>
       )}
       {revoke ? (
         <div className="mt-4 rounded-md bg-danger-soft p-4">
           <p>
-            {t(
-              "End sharing, stop this companion and delete its family voice?",
-              "要停止分享、停用此助手并删除家属声音吗？",
-            )}
+            {t("End sharing and stop this companion?", "要停止分享并停用此助手吗？")}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button onClick={() => setRevoke(false)}>{t("Keep connection", "保留关联")}</Button>
@@ -307,10 +289,8 @@ export function FamilyChoices({
   );
 }
 export function FamilyStart({
-  language,
   agent,
   link,
-  caps,
   t,
   onClose,
   onStart,
@@ -319,8 +299,6 @@ export function FamilyStart({
 }: {
   agent: FamilyAgent;
   link: FamilyLink;
-  caps: VoiceCapabilities | null;
-  language: string;
   t: UiText;
   onClose: () => void;
   onStart: (d: CompanionSessionDetail) => void;
@@ -334,15 +312,13 @@ export function FamilyStart({
     open.current = true;
     return () => { open.current = false; };
   }, [agent.id]);
-  const dialect = false;
-  const voiceReady = (language === "en" || language === "zh") && agent.voice_kind === "personal" && agent.voice_status === "ready" && caps?.mode === "live";
   const permitted = grantLabels.filter(([k]) => link.grants[k]);
-  async function start(voice: boolean) {
+  async function start() {
     setBusy(true);
     setErr("");
     try {
-      const d = await familyApi.start(link, agent, voice);
-      if (open.current) onStart(d);
+      const session = await familyApi.start(link, agent);
+      if (open.current) onStart(session);
     } catch (e) {
       if (!open.current) return;
       setErr(
@@ -366,18 +342,10 @@ export function FamilyStart({
         <div className="flex items-start gap-3">
           <FamilyAvatar size={48} />
           <p>
-            {voiceReady
-              ? t(
-                  `I’m an AI companion. If you choose voice, you’ll hear a computer-made version of ${agent.caregiver_name}’s voice.`,
-                  `我是 AI 陪伴助手。如果您选择语音，会听到电脑合成的${agent.caregiver_name}的声音。`,
-                )
-              : dialect ? t(
-                  `I’m an AI companion created by ${agent.caregiver_name}. We’ll chat by text in Mandarin.`,
-                  `我是${agent.caregiver_name}创建的 AI 陪伴助手。我们会用华语文字聊天。`,
-                ) : t(
-                  `I’m an AI companion created by ${agent.caregiver_name}. You can chat with me by text.`,
-                  `我是${agent.caregiver_name}创建的 AI 陪伴助手。您可以和我打字聊天。`,
-                )}
+            {t(
+              `I’m an AI companion created by ${agent.caregiver_name}. You can chat with me by text.`,
+              `我是${agent.caregiver_name}创建的 AI 陪伴助手。您可以和我打字聊天。`,
+            )}
           </p>
         </div>
         <div className="rounded-lg bg-sunken p-4">
@@ -416,54 +384,8 @@ export function FamilyStart({
             "护理团队可以查看聊天和日常记录。紧急情况会提醒医护人员。人工智能服务会处理您的话以作出回应。",
           )}
         </p>
-        {voiceReady && (
-          <>
-            <p className="text-[15px] text-muted">
-              {t(
-                "For voice, Inworld receives the AI’s reply to produce the sound.",
-                "如使用语音，Inworld 会接收 AI 的回复以生成声音。",
-              )}
-            </p>
-            <Switch
-              size="lg"
-              checked={agent.patient_voice_consent}
-              disabled={busy}
-              label={t(
-                `Allow this AI to use ${agent.caregiver_name}’s voice`,
-                `允许此 AI 使用${agent.caregiver_name}的声音`,
-              )}
-              onChange={async (v) => {
-                setBusy(true);
-                setErr("");
-                try {
-                  await familyApi.voiceConsent(agent, v);
-                  await onChanged();
-                } catch (e) {
-                  setErr(e instanceof Error ? e.message : "");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-          </>
-        )}
         {err && <Notice tone="danger">{err}</Notice>}
-        {voiceReady && (
-          <Button
-            variant="primary"
-            size="xl"
-            disabled={!agent.patient_voice_consent || busy}
-            onClick={() => void start(true)}
-          >
-            {t("Start voice chat", "开始语音聊天")}
-          </Button>
-        )}
-        <Button
-          size="xl"
-          variant={voiceReady ? "secondary" : "primary"}
-          loading={busy}
-          onClick={() => void start(false)}
-        >
+        <Button size="xl" variant="primary" loading={busy} onClick={() => void start()}>
           {t("Start text chat", "开始文字聊天")}
         </Button>
         <Button size="lg" variant="ghost" icon={<Phone aria-hidden />} onClick={() => { open.current = false; onCallNurse(); }}>

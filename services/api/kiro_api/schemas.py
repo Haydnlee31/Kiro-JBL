@@ -9,7 +9,7 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal, Union
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 Role = Literal["patient", "nurse", "doctor", "caregiver"]
 LangCode = str  # 'en' | 'zh' | 'yue' | 'nan'
@@ -42,12 +42,55 @@ class Model(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    email: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class DemoAccount(Model):
     email: str
-    password: str
+    display_name: str
+    role: Role
+    ui_language: str
+
+
+class SignInOptions(Model):
+    practice: bool
+    caregiver_signup: bool
+    demo_accounts: list[DemoAccount]
+
+
+class DemoLoginRequest(Model):
+    email: str = Field(max_length=200)
+
+
+class PracticeStart(Model):
+    role: Literal["patient", "nurse"]
+    language: InputLang = "en"
+
+
+class PracticePair(Model):
+    code: str
+    role: Literal["patient", "nurse"]
+    expires_at: datetime
+
+
+class PracticeJoin(Model):
+    code: str = Field(min_length=1, max_length=32)
 
 
 class DemoSignInOptions(Model):
     family_example: bool
+
+
+class ProviderSelection(Model):
+    provider: Literal["gemini", "openai", "default"]
+
+
+class ProviderOptions(Model):
+    active: Literal["gemini", "openai"]
+    default: Literal["gemini", "openai"]
+    configured: list[Literal["gemini", "openai"]]
+    overridden: bool
 
 
 class LanguageCapability(Model):
@@ -66,6 +109,8 @@ class Me(Model):
     preferred_language: LangCode
     capabilities: list[str]
     csrf_token: str
+    session_expires_at: datetime | None = None
+    practice_expires_at: datetime | None = None
 
 
 class ServiceStatus(Model):
@@ -218,12 +263,30 @@ class CallTransitionRequest(BaseModel):
     expected_version: int
 
 
+class LiveKitMedia(BaseModel):
+    url: str
+    token: str
+    identity: Literal["caller", "callee"]
+
+
+class StunServer(BaseModel):
+    urls: list[str]
+
+
+class TurnServer(StunServer):
+    username: str
+    credential: str
+
+
 class MediaTokenOut(BaseModel):
     url: str
     token: str
     room: str
     identity: str
     expires_in_s: int
+    provider: Literal["webrtc", "livekit"] = "webrtc"
+    livekit: LiveKitMedia | None = None
+    ice_servers: list[TurnServer | StunServer] = Field(default_factory=list)
 
 
 class ConsentRequest(BaseModel):
@@ -821,7 +884,6 @@ class StartCompanionRequest(BaseModel):
     expected_link_version: int | None = None
     expected_agent_version: int | None = None
     acknowledge_ai: bool = False
-    use_family_voice: bool = False
     mode: Literal["voice", "text"] = "voice"
 
 
@@ -1080,27 +1142,6 @@ class FamilyVersion(FamilyInput):
     expected_version: int = Field(ge=1)
 
 
-# 30 seconds of 48 kHz mono PCM16 plus room for the WAV header.
-FAMILY_VOICE_SAMPLE_MAX_BYTES = 30 * 48000 * 2 + 4096
-
-
-class VoiceEnrollment(FamilyVersion):
-    consent: Literal[True]
-    use_fixture: bool = False
-    audio_wav_base64: SecretStr | None = Field(
-        default=None, max_length=(FAMILY_VOICE_SAMPLE_MAX_BYTES + 2) // 3 * 4
-    )
-    language: Literal["en", "zh"] = "en"
-
-
-class PreviewLanguage(FamilyInput):
-    language: Literal["en", "zh"] = "en"
-
-
-class VoiceCapabilities(Model):
-    mode: Literal["live", "fixture", "unavailable"]
-
-
 class FamilyGrantUpdate(FamilyVersion):
     grants: FamilyGrants
 
@@ -1121,11 +1162,6 @@ class FamilyAgentOut(Model):
     name: str
     caregiver_name: str
     enabled: bool
-    patient_voice_consent: bool
-    voice_status: Literal["none", "enrolling", "ready", "paused", "deleting", "deleted"]
-    voice_kind: Literal["sample", "personal"] | None
-    voice_can_resume: bool
-    voice_version: int
     version: int
 
 
@@ -1158,7 +1194,6 @@ class FamilyReviewPage(Model):
 
 
 class FamilyHomeOut(Model):
-    pending_voice_deletions: int = Field(ge=0)
     links: list[FamilyLinkOut]
     agents: list[FamilyAgentOut]
     invitations: list[FamilyInvitationOut]
@@ -1173,10 +1208,6 @@ class FamilyAgentCreate(FamilyInput):
 class FamilyAgentUpdate(FamilyVersion):
     name: NonBlank | None = Field(default=None, max_length=80)
     enabled: bool | None = None
-
-
-class FamilyVoiceConsent(FamilyVersion):
-    allow: bool
 
 
 class FamilyRecapOut(Model):

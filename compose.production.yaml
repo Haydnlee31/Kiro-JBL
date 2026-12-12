@@ -1,0 +1,54 @@
+name: kiro-clinic
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile.api
+  env_file:
+    - ${KIRO_BACKEND_ENV_FILE:?Supply the absolute path to a protected clinic configuration file}
+  environment:
+    APP_ENV: production
+    KIRO_IGNORE_DOTENV: "1"
+    DEMO_CONTROLS_ENABLED: "false"
+    PORT: "8000"
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 30s
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  worker:
+    <<: *backend
+    command: [python, -m, kiro_worker]
+  api:
+    <<: *backend
+    ports: ["127.0.0.1:8017:8000"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+      start_period: 15s
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    environment:
+      HOSTNAME: 0.0.0.0
+      WS_PUBLIC_URL: ${WS_PUBLIC_URL:?Pass --env-file pointing to the clinic configuration}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+    ports: ["127.0.0.1:3017:8080"]
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/api/v1/auth/options').then(async res => {if (!res.ok || (await res.json()).practice !== false) process.exit(1)})"]
+      interval: 15s
+      timeout: 4s
+      retries: 5

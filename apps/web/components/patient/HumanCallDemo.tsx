@@ -133,7 +133,6 @@ function DemoCall({ callId, zhPatient, zhApp, onRestart }: { callId: string; zhP
     const next = clock < RING ? "ringing" : clock < RING + CONNECT ? "accepted" : "active";
     if (next !== status) setStatus(next);
   }, [clock, status, ended]);
-  // The nurse's screen turns captions on by default too.
   useEffect(() => {
     if (status !== "ringing" && consent.staff === null) {
       const t = setTimeout(() => setConsent((c) => ({ ...c, staff: true })), 500);

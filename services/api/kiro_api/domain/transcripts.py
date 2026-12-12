@@ -14,7 +14,7 @@ import logging
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -71,9 +71,9 @@ async def batch_upload_permitted(segment_id: uuid.UUID) -> bool:
 
 
 async def stop_pending_batches(db: AsyncSession, call: Call) -> None:
-    """The caller holds the call row lock. Invalidate buffered and in-flight Hokkien before committing withdrawal."""
+    """The caller holds the call row lock. Drop all partial utterances before committing withdrawal."""
     pending = (await db.scalars(select(TranscriptSegment).where(
-        TranscriptSegment.call_id == call.id, TranscriptSegment.language == "nan",
+        TranscriptSegment.call_id == call.id,
         TranscriptSegment.state == "partial").order_by(TranscriptSegment.utterance_seq).with_for_update())).all()
     if pending:
         ended = await now(db)
@@ -88,21 +88,16 @@ async def open_segment(call_id: uuid.UUID, speaker_user_id: uuid.UUID, speaker_r
                        language: str, provider: str, started_at: datetime | None = None, *,
                        capture_version: int | None = None) -> uuid.UUID | None:
     async with session_scope() as db:
-        if language == "nan":
-            call = await db.scalar(select(Call).where(Call.id == call_id).with_for_update())
-            if (not _captions_authorized(call)
-                    or (capture_version is not None and await _withdrawn_since(db, call, capture_version))):
-                return None
-        seq = (await db.execute(
-            update(Call).where(Call.id == call_id, Call.status.in_(("accepted", "active", "reconnecting")))
-            .values(next_utterance_seq=Call.next_utterance_seq + 1).returning(Call.next_utterance_seq)
-        )).scalar_one_or_none()
-        if seq is None:
+        call = await db.scalar(select(Call).where(Call.id == call_id).with_for_update())
+        if (not _captions_authorized(call)
+                or (capture_version is not None and await _withdrawn_since(db, call, capture_version))
+                or (speaker_user_id and speaker_user_id not in (call.caller_user_id, call.callee_user_id))):
             return None
-        call = await db.get(Call, call_id)
+        seq = call.next_utterance_seq
+        call.next_utterance_seq += 1
         seg = TranscriptSegment(
             id=uuid.uuid4(), call_id=call_id, conversation_id=call.conversation_id, speaker_user_id=speaker_user_id,
-            speaker_role=speaker_role, track_sid=track_sid, utterance_seq=seq - 1, revision=1, state="partial", text="",
+            speaker_role=speaker_role, track_sid=track_sid, utterance_seq=seq, revision=1, state="partial", text="",
             language=language, started_at=started_at or await now(db), provider=provider,
         )
         db.add(seg)
@@ -125,16 +120,15 @@ async def update_partial(segment_id: uuid.UUID, text: str) -> bool:
 async def finalize_segment(segment_id: uuid.UUID, text: str, provider_item_id: str | None = None,
                            uncertainty: list[str] | None = None, confidence: float | None = None) -> bool:
     async with session_scope() as db:
-        # A withdrawal takes the call lock before invalidating its Hokkien segments. Use the same lock order.
         call = None
         if text.strip():
             call = await db.scalar(select(Call).join(TranscriptSegment, TranscriptSegment.call_id == Call.id).where(
-                TranscriptSegment.id == segment_id, TranscriptSegment.language == "nan").with_for_update(of=Call))
+                TranscriptSegment.id == segment_id).with_for_update(of=Call))
         seg = (await db.execute(select(TranscriptSegment).where(TranscriptSegment.id == segment_id).with_for_update())).scalar_one_or_none()
         if seg is None or seg.state != "partial":
             return False  # duplicate/late final: ignore, never duplicate
         text = text.strip()
-        if text and seg.language == "nan" and not _captions_authorized(call):
+        if text and not _captions_authorized(call):
             seg.state, seg.text = "failed", ""
             seg.uncertainty_reasons = ["transcription_stopped"]
             seg.ended_at = await now(db)
@@ -228,36 +222,21 @@ def _translation_values(res) -> dict:
 
 
 class TranslationJob:
-    """One in-flight caption translation. It can start before the caption is final (the worker's speculative commit
-    at the first pause) and is adopted by `translate_segment` only if the final caption text is exactly the text it
-    translated. `early` resolves with the provisional values (final translated text + deterministic checks) as soon as
-    the text has streamed; `task` resolves with the full values (plus model annotations) or an unavailable marker."""
+    """One caption translation. Never publish a partial result before its safety annotations arrive."""
 
     def __init__(self, text: str, source: str, target: str):
         self.text, self.source, self.target = text, source, target
-        self.early: asyncio.Future = asyncio.get_running_loop().create_future()
         self.task: asyncio.Task = asyncio.create_task(self._run())
 
     async def _run(self) -> dict:
         ai = text_ai()
 
-        async def on_early(r) -> None:
-            if not self.early.done():
-                self.early.set_result(_translation_values(r))
-
         try:
-            res = await translate_checked(self.text, self.source, self.target, GLOSSARY, ai=ai, on_early=on_early)
+            res = await translate_checked(self.text, self.source, self.target, GLOSSARY, ai=ai)
             return _translation_values(res)
         except (AIUnavailable, TimeoutError):
             return dict(text=None, status="unavailable", provider=getattr(ai.translator, "name", "none"),
                         uncertain_spans=[], critical_entities=[], clarification_needed=False)
-
-    async def first(self) -> tuple[dict, bool]:
-        """(values, provisional): the early values if they arrive before the full result, else the full result."""
-        await asyncio.wait({self.early, self.task}, return_when=asyncio.FIRST_COMPLETED)
-        if self.early.done():
-            return self.early.result(), not self.task.done()
-        return self.task.result(), False
 
     def cancel(self) -> None:
         self.task.cancel()
@@ -275,52 +254,40 @@ async def translation_target(segment_id: uuid.UUID) -> tuple[str, str] | None:
         return (src, target) if target != src else None
 
 
-async def _store_translation(segment_id: uuid.UUID, rev: int, text: str, src: str, target: str, values: dict,
-                             annotate_only: bool, finish: bool, observe: bool) -> bool:
+async def _store_translation(segment_id: uuid.UUID, rev: int, text: str, src: str, target: str, values: dict) -> bool:
     async with session_scope() as db:
         seg = (await db.execute(select(TranscriptSegment).where(TranscriptSegment.id == segment_id).with_for_update())).scalar_one()
         t = (await db.execute(select(Translation).where(
             Translation.source_kind == "segment", Translation.source_id == segment_id,
             Translation.target_language == target).with_for_update())).scalar_one_or_none()
-        if annotate_only:
-            # Second phase: add the model's annotations to the text already stored for this exact source text.
-            if t is None or t.source_revision != rev or seg.text != text or seg.state not in ("final", "corrected"):
-                return False
-            if values.get("status") != "ready" or values.get("text") != t.text:
-                return False  # stream failed after the text arrived, or text differs: keep the stored caption as is
-            for k in ("uncertain_spans", "critical_entities", "clarification_needed"):
-                setattr(t, k, values[k])
+        if seg.revision != rev or seg.text != text or seg.state not in ("final", "corrected"):
+            return False
+        if t is not None and t.source_revision > rev:
+            return False
+        if t is None:
+            t = Translation(source_kind="segment", source_id=segment_id, source_revision=rev,
+                            conversation_id=seg.conversation_id, source_language=src, target_language=target,
+                            glossary_version=GLOSSARY_VERSION, **values)
+            db.add(t)
         else:
-            if seg.revision != rev:
-                return False  # source changed while translating: discard stale translation
-            if t is not None and t.source_revision > rev:
-                return False
-            if t is None:
-                t = Translation(source_kind="segment", source_id=segment_id, source_revision=rev,
-                                conversation_id=seg.conversation_id, source_language=src, target_language=target,
-                                glossary_version=GLOSSARY_VERSION, **values)
-                db.add(t)
-            else:
-                t.source_revision = rev
-                t.glossary_version = GLOSSARY_VERSION
-                for k, v in values.items():
-                    setattr(t, k, v)
+            t.source_revision = rev
+            t.glossary_version = GLOSSARY_VERSION
+            for key, value in values.items():
+                setattr(t, key, value)
         await db.flush()
         await append_event(db, seg.conversation_id, "translation.updated", {
             "source_kind": "segment", "source_id": str(segment_id),
             "translation": translation_out(t).model_dump(mode="json"),
         })
-        if finish and t.status == "ready" and t.text:
+        if t.status == "ready" and t.text:
             await create_readback(db, seg, t.text, target, force=bool(t.clarification_needed))
-        if observe:
-            _observe_segment(seg, seg.text if src == "en" else (t.text if target == "en" and t.status == "ready" else None))
+        safe_english = target == "en" and t.status == "ready" and not t.clarification_needed and not t.uncertain_spans
+        _observe_segment(seg, seg.text if src == "en" else (t.text if safe_english else None))
         return True
 
 
 async def translate_segment(segment_id: uuid.UUID, job: TranslationJob | None = None, on_ready=None) -> None:
-    """Translate a final/corrected caption. `job`: a translation already started for this text (adopted only when the
-    segment's text and target match exactly; otherwise cancelled). `on_ready()`: awaited right after the translated
-    text is stored, before the model's annotations finish (the interpreter voice starts from here)."""
+    """Publish completed translations, invoking the interpreter only for unflagged results."""
     async with session_scope() as db:
         seg = await db.get(TranscriptSegment, segment_id)
         if seg is None or seg.state not in ("final", "corrected"):
@@ -340,19 +307,11 @@ async def translate_segment(segment_id: uuid.UUID, job: TranslationJob | None = 
         if job:
             job.cancel()
         job = TranslationJob(text, src, target)
-    values, provisional = await job.first()
-    stored = await _store_translation(segment_id, rev, text, src, target, values, annotate_only=False,
-                                      finish=not provisional, observe=True)
-    if stored and on_ready is not None and values.get("status") == "ready":
+    values = await job.task
+    stored = await _store_translation(segment_id, rev, text, src, target, values)
+    if (stored and on_ready is not None and values.get("status") == "ready"
+            and not values.get("clarification_needed") and not values.get("uncertain_spans")):
         await on_ready()
-    if provisional:
-        full = await job.task
-        if stored:
-            await _store_translation(segment_id, rev, text, src, target, full, annotate_only=True, finish=True,
-                                     observe=False)
-        else:
-            await _store_translation(segment_id, rev, text, src, target, full, annotate_only=False, finish=True,
-                                     observe=True)
 
 
 def _observe_segment(seg: TranscriptSegment, english: str | None) -> None:

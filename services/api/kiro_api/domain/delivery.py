@@ -20,10 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import get_settings
 from ..core import append_event, now
 from ..db import session_scope
-from ..models import ChatMessage, Draft, OutboxItem, Patient, ReminderOccurrence, ReminderSchedule
+from ..models import (
+    ChatMessage,
+    Conversation,
+    Draft,
+    OutboxItem,
+    Patient,
+    ReminderOccurrence,
+    ReminderSchedule,
+)
 from ..serial import message_out
 from .drafts import emit_draft
 from .evidence import lock_and_check
+from .practice import active_workspace
 
 log = logging.getLogger("kiro.delivery")
 
@@ -140,7 +149,8 @@ async def dispatch_one(outbox_id: uuid.UUID) -> str | None:
         async with session_scope() as db:
             ob = (
                 await db.execute(
-                    select(OutboxItem).where(OutboxItem.id == outbox_id, OutboxItem.status == "pending")
+                    select(OutboxItem).where(OutboxItem.id == outbox_id, OutboxItem.status == "pending",
+                                             active_workspace(Conversation, OutboxItem.conversation_id))
                     .with_for_update(skip_locked=True)
                 )
             ).scalar_one_or_none()
@@ -175,7 +185,8 @@ async def dispatch_pending(limit: int = 25) -> int:
             (
                 await db.execute(
                     select(OutboxItem.id)
-                    .where(OutboxItem.status == "pending", OutboxItem.next_attempt_at <= t)
+                    .where(OutboxItem.status == "pending", OutboxItem.next_attempt_at <= t,
+                           active_workspace(Conversation, OutboxItem.conversation_id))
                     .order_by(OutboxItem.created_at)
                     .limit(limit)
                 )

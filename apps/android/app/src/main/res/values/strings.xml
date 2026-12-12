@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">Kiro</string>
+    <string name="welcome">Connect to Kiro</string>
+    <string name="setup_detail">Enter the web address your care team gave you. Only connect to a server you trust.</string>
+    <string name="server_label">Kiro web address</string>
+    <string name="server_hint" translatable="false">https://kiro.example.org</string>
+    <string name="connect">Connect</string>
+    <string name="invalid_address">Use an HTTPS address without a page, login, or query. For example: https://kiro.example.org</string>
+    <string name="server">Server</string>
+    <string name="server_detail">%1$s\n\nKeep Kiro on screen during calls. Leaving the app stops voice capture. Reloading closes this page and discards unsent changes.</string>
+    <string name="reload">Reload</string>
+    <string name="forget">Change server</string>
+    <string name="confirm_forget">Disconnect from %1$s?</string>
+    <string name="forget_detail">Sign out in Kiro first to end your session on the server. Disconnecting stops audio and clears Kiro’s cookies and web storage on this device.</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="retry">Try again</string>
+    <string name="connection_error">Can’t reach Kiro</string>
+    <string name="connection_detail">Check your internet connection and the server address, then try again.\n\n%1$s</string>
+    <string name="secure_error">Connection blocked</string>
+    <string name="secure_detail">Kiro couldn’t verify a secure connection to this server. Check the address with your care team.\n\n%1$s</string>
+    <string name="server_error">The server couldn’t open this page. Check the address or try again later.\n\n%1$s</string>
+    <string name="off_site">This link is outside your Kiro server.</string>
+    <string name="dialer_missing">No phone app is available to dial this number.</string>
+    <string name="audio_stopped">Audio stopped</string>
+    <string name="audio_detail">Kiro closed the voice connection when you left the app. Reopen Kiro to continue. You may need to rejoin your call.</string>
+    <string name="reopen">Reopen Kiro</string>
+    <string name="microphone_title">Use your microphone?</string>
+    <string name="microphone_detail">Allow %1$s to capture audio for calls and Companion while Kiro is open?</string>
+    <string name="allow">Allow</string>
+    <string name="deny">Not now</string>
+    <string name="denied">Microphone off. To enable it, check Settings → Apps → Kiro → Permissions.</string>
+    <string name="site_password">Site password</string>
+    <string name="site_prompt">%1$s needs a site password before you can sign in to Kiro.</string>
+    <string name="development">Use local test server</string>
+    <string name="development_detail">Test data only. Forward ports 3000 and 8000 over USB or the Android emulator before connecting.</string>
+</resources>

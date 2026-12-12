@@ -1,0 +1,13 @@
+{$KIRO_HOST} {
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 256KB
+	}
+	@sockets path /v1/ws/* /v1/events /v1/family/events
+	handle @sockets {
+		reverse_proxy 127.0.0.1:8017
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3017
+	}
+}

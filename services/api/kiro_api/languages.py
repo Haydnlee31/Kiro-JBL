@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from .config import Settings
 
-# Codes sent to the Gemini Live transcription / translation routes.
 ASR_LANGUAGE_CODES = {"en": "en", "ms": "ms", "zh": "zh"}
 
 LANG_LABELS = {
@@ -25,38 +24,29 @@ def text_language(code: str) -> str:
 
 
 def capabilities(settings: Settings) -> list[dict]:
-    live = settings.live_ai_configured
+    note = "Live transcription and translation with number and negation checks."
+    if settings.app_env == "practice":
+        note = "Practice has sample translations, text chat and human calls, without live captions."
+    elif settings.ai_mode == "mock":
+        note = "Practice mode: captions and translations are simulated."
+    elif not settings.live_ai_configured:
+        note = "AI assistance is unavailable. Original messages and human calls still work."
     return [
         {
-            "code": "en",
-            "label": "English",
-            "native_label": "English",
+            "code": code,
+            "label": label,
+            "native_label": native,
             "status": "supported",
-            "note": "Gemini 4 Neon + Gemini Live Transcribe route." if live else "Mock AI mode: deterministic placeholder output.",
-        },
-        {
-            "code": "zh",
-            "label": LANG_LABELS["zh"][0],
-            "native_label": LANG_LABELS["zh"][1],
-            "status": "supported",
-            "note": "Mandarin ↔ English Gemini 4 Neon route with deterministic cross-checks."
-            if live
-            else "Mock AI mode: deterministic placeholder output.",
-        },
-        {
-            "code": "ms",
-            "label": "Malay",
-            "native_label": "Bahasa Melayu",
-            "status": "supported",
-            "note": "Bahasa Melayu Gemini 4 Neon + Gemini Live Transcribe route."
-            if live
-            else "Mock AI mode: deterministic placeholder output.",
-        },
+            "note": note,
+        }
+        for code, (label, native) in LANG_LABELS.items()
     ]
 
 
 def caption_route(settings: Settings, lang: str) -> str:
     """'supported' | 'unavailable' for live captions in this language."""
+    if settings.app_env == "practice" or (settings.ai_mode == "live" and not settings.live_ai_configured):
+        return "unavailable"
     for c in capabilities(settings):
         if c["code"] == lang:
             return c["status"]

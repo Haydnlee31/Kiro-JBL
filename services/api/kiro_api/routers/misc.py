@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
@@ -24,31 +23,23 @@ SPEAKABLE = ("approved_reply", "approved_summary", "action_result", "reminder", 
 
 @router.post("/messages/{message_id}/speech", responses={200: {"content": {"audio/wav": {}}}})
 async def speech(message_id: uuid.UUID, actor: Actor = Depends(current_actor), db: AsyncSession = Depends(get_db)):
-    """Synthetic read-aloud of the exact text of an approved/sent message via Gemini 3.8 TTS (WAV)."""
+    """Read an approved clinic message without persisting a second copy as audio."""
     m = await db.get(ChatMessage, message_id)
     if m is None:
         raise not_found("message")
     await authorized_conversation(db, actor, m.conversation_id)
     if m.origin not in SPEAKABLE:
         raise AppError(409, "not_speakable", "Read-aloud is only available for reviewed clinic messages.")
-    s = get_settings()
     text_hash = sha256(m.text)
-    identity = f"{s.gemini_tts_model}|{s.gemini_readaloud_voice}"
-    cache = Path(s.tts_cache_dir) / f"{sha256(f'{identity}|{m.language}|{m.text}')}.wav"
-    if cache.exists():
-        audio = cache.read_bytes()
-    else:
-        try:
-            audio = await text_ai().speech.synthesize(m.text, m.language)
-        except AIUnavailable as e:
-            log.warning("tts unavailable: %s", str(e)[:80])
-            raise AppError(503, "tts_unavailable", "Read-aloud is not available right now.")
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_bytes(audio)
+    await db.commit()
+    try:
+        audio = await text_ai().speech.synthesize(m.text, m.language)
+    except AIUnavailable:
+        raise AppError(503, "tts_unavailable", "Read-aloud is not available right now.") from None
     await audit(db, actor.id, "message.speech", "message", m.id)
     await db.commit()
     return Response(audio, media_type="audio/wav", headers={
-        "X-Kiro-Text-Hash": text_hash, "X-Kiro-Synthetic-Voice": "true", "Cache-Control": "private, max-age=3600"})
+        "X-Kiro-Text-Hash": text_hash, "X-Kiro-Synthetic-Voice": "true", "Cache-Control": "private, no-store"})
 
 
 def _dev_only() -> None:

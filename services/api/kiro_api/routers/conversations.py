@@ -12,7 +12,7 @@ from ..auth import Actor, accessible_conversation_ids, authorized_conversation, 
 from ..core import append_event, audit
 from ..db import get_db
 from ..domain.calls import OPEN_STATES, staff_online
-from ..domain.chat import send_human_message
+from ..domain.chat import after_message_commit, send_human_message
 from ..languages import text_language
 from ..models import Call, CallbackRequest, ChatMessage, CompanionAlert, Conversation, Patient
 from ..serial import message_out, person
@@ -84,8 +84,11 @@ async def list_messages(
 async def post_message(conversation_id: uuid.UUID, req: S.SendMessageRequest, actor: Actor = Depends(current_actor),
                        db: AsyncSession = Depends(get_db)):
     conv = await authorized_conversation(db, actor, conversation_id)
-    m, _dup = await send_human_message(db, actor, conv, req.text, req.language, req.client_id)
+    patient = await db.get(Patient, conv.patient_id)
+    m, duplicate = await send_human_message(db, actor, conv, req.text, req.language, req.client_id)
     await db.commit()
+    if not duplicate:
+        after_message_commit(m, patient.preferred_language)
     return await message_out(db, m)
 
 

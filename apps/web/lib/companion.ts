@@ -1,11 +1,4 @@
 "use client";
-/**
- * Voice connection for a Kiro Companion session over WebSockets (zero LiveKit).
- *
- * Streams patient microphone PCM16 to `/v1/ws/companion-voice/{session_id}` (Gemini Live ASR +
- * safety-screened Gemini 4 Neon brain) and plays streamed Gemini 3.8 Flash TTS 24 kHz PCM16 audio
- * via Web Audio API with live voice levels and 3-band spectrum metering for the Companion orb.
- */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CompanionSession } from "@kiro/contracts";
 import { api } from "./api";
@@ -156,7 +149,7 @@ export function useCompanionVoice(sessionId: string | null, enabled: boolean, me
             micStreamerRef.current = startMicPcmStream(
               stream,
               (pcm) => {
-                if (ws.readyState === WebSocket.OPEN) ws.send(pcm);
+                if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 48000) ws.send(pcm);
               },
               () => mutedRef.current,
             );

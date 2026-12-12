@@ -1,0 +1,87 @@
+name: Verify Kiro
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KIRO_IGNORE_DOTENV: '1'
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+        env:
+          POSTGRES_USER: kiro
+          POSTGRES_PASSWORD: kiro
+          POSTGRES_DB: kiro
+        ports: ['5433:5432']
+        options: --health-cmd "pg_isready -U kiro -d kiro" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.11.29'
+          python-version: '3.13'
+          enable-cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          uv sync --locked
+          npm install -g pnpm@10.0.0
+          pnpm install --frozen-lockfile
+      - name: Verify API contracts and types
+        run: |
+          pnpm contracts
+          git diff --exit-code -- packages/contracts
+          pnpm --filter @kiro/web typecheck
+      - name: Run database and provider tests with simulated AI
+        run: uv run --frozen pytest -q --tb=short
+      - name: Install Chromium
+        run: pnpm --filter @kiro/web exec playwright install --with-deps chromium
+      - name: Test standalone practice with isolated accounts
+        run: uv run --frozen python scripts/local.py test-practice --standalone
+      - name: Test the seeded clinic and family journeys
+        run: uv run --frozen python scripts/local.py test
+
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate clinic and development definitions
+        run: |
+          docker compose --env-file /dev/null config --quiet
+          KIRO_BACKEND_ENV_FILE="$PWD/.env.example" docker compose --env-file .env.example -f compose.production.yaml config --quiet
+      - name: Build and start the isolated practice stack
+        run: |
+          export KIRO_TEMP_DB_PASSWORD="$(openssl rand -hex 24)"
+          export KIRO_TEMP_SESSION_SECRET="$(openssl rand -hex 48)"
+          compose=(docker compose --env-file /dev/null -f compose.practice.yaml)
+          trap '"${compose[@]}" down --volumes --remove-orphans' EXIT
+          "${compose[@]}" up --build --wait --wait-timeout 180 || { "${compose[@]}" logs --tail 40; exit 1; }
+          curl --fail --silent --show-error http://localhost:3017/api/readyz
+          curl --fail --silent --show-error http://localhost:3017/login -o /dev/null
+          curl --fail --silent --show-error http://localhost:3017/api/v1/auth/practice \
+            -H 'Content-Type: application/json' -H 'Origin: http://localhost:3017' \
+            -d '{"role":"patient","language":"ms"}' | jq -e '.role == "patient" and .practice_expires_at != null'

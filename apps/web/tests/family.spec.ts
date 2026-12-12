@@ -38,17 +38,8 @@ test("a caregiver sees only a released recap; the patient can revoke an open das
     await mei.getByRole("button", { name: "Create companion", exact: true }).click();
     await expect(mei.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(mei.getByTestId("family-avatar")).toBeVisible();
-    const fixture = mei.getByRole("button", { name: "Set up sample preview" });
-    if (await fixture.isVisible()) {
-      await fixture.click();
-      const studio = mei.getByRole("dialog");
-      await studio.getByRole("switch", { name: "Use the synthetic sample for this companion" }).click();
-      await studio.getByRole("button", { name: "Create sample preview" }).click();
-      await mei.getByRole("button", { name: "Listen to preview" }).click();
-      await expect(mei.getByRole("switch", { name: /^Enable sample voice/ })).toBeEnabled({ timeout: 20000 });
-      await mei.getByRole("switch", { name: /^Enable sample voice/ }).click();
-      await expect(mei.getByRole("switch", { name: /^Enable sample voice/ })).toBeChecked();
-    }
+    await expect(mei.getByText("Available for text chat")).toBeVisible();
+    await expect(mei.locator("audio")).toHaveCount(0);
     await mei.screenshot({ path: testInfo.outputPath("caregiver-desktop.png") });
     const audit = await new AxeBuilder({ page: mei })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -76,6 +67,7 @@ test("a caregiver sees only a released recap; the patient can revoke an open das
     await familyEntry.click();
     const preflight = patient.getByRole("dialog");
     await expect(preflight.getByTestId("family-avatar")).toBeVisible();
+    await expect(preflight.getByRole("button", { name: "Start voice chat" })).toHaveCount(0);
     await expect(preflight.getByText("Family companion recaps", { exact: true })).toBeVisible();
     await expect(preflight.getByRole("button", { name: "Call nurse" })).toBeVisible();
     await patient.screenshot({ path: testInfo.outputPath("patient-disclosure.png"), animations: "disabled" });
@@ -84,6 +76,10 @@ test("a caregiver sees only a released recap; the patient can revoke an open das
     const familyScreen = patient.getByTestId("companion-screen");
     await expect(familyScreen.getByTestId("family-avatar")).toBeVisible();
     await expect(familyScreen.getByTestId("kiro-orb")).toHaveCount(0);
+    await expect(familyScreen.getByTestId("companion-type-toggle")).toHaveCount(0);
+    await familyScreen.getByRole("button", { name: "Sharing settings" }).click();
+    await expect(familyScreen.getByRole("button", { name: /Stop sharing.*Family companion recaps/ })).toBeVisible();
+    await familyScreen.getByRole("button", { name: "Sharing settings" }).click();
     await patient.getByTestId("companion-input").fill("I walked through the garden with my sister today.");
     await patient.getByTestId("companion-send").click();
     await expect(patient.locator('[data-testid="companion-turn"][data-role="kiro"]')).toHaveCount(2);

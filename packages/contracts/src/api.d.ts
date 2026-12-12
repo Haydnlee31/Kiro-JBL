@@ -21,6 +21,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sign In Options */
+        get: operations["sign_in_options_v1_auth_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Demo Login */
+        post: operations["demo_login_v1_auth_demo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Practice */
+        post: operations["start_practice_v1_auth_practice_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/practice/switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Switch Practice */
+        post: operations["switch_practice_v1_auth_practice_switch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/practice/pair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pair Practice */
+        post: operations["pair_practice_v1_auth_practice_pair_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/practice/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join Practice */
+        post: operations["join_practice_v1_auth_practice_join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/demo-options": {
         parameters: {
             query?: never;
@@ -126,6 +228,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/ai-provider": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Options */
+        get: operations["provider_options_v1_settings_ai_provider_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Set Provider */
+        patch: operations["set_provider_v1_settings_ai_provider_patch"];
+        trace?: never;
+    };
     "/v1/status": {
         parameters: {
             query?: never;
@@ -140,61 +260,6 @@ export interface paths {
         get: operations["status_v1_status_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/me/voice": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get My Voice */
-        get: operations["get_my_voice_v1_me_voice_get"];
-        put?: never;
-        post?: never;
-        /** Delete My Voice */
-        delete: operations["delete_my_voice_v1_me_voice_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/me/voice/replicate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Replicate My Voice
-         * @description Clone the signed-in user's own voice via Gemini Voice Replication for cross-lingual live call translation.
-         */
-        post: operations["replicate_my_voice_v1_me_voice_replicate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/me/voice/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Preview My Voice */
-        post: operations["preview_my_voice_v1_me_voice_preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -411,7 +476,7 @@ export interface paths {
         put?: never;
         /**
          * Media Token
-         * @description Short-lived HMAC token scoped to this call's room and this participant for Firebase WebRTC + WebSocket assist.
+         * @description Issue separate credentials for the Kiro socket and, when selected, the LiveKit room.
          */
         post: operations["media_token_v1_calls__call_id__media_token_post"];
         delete?: never;
@@ -937,7 +1002,7 @@ export interface paths {
         put?: never;
         /**
          * Speech
-         * @description Synthetic read-aloud of the exact text of an approved/sent message via Gemini 3.8 TTS (WAV).
+         * @description Read an approved clinic message without persisting a second copy as audio.
          */
         post: operations["speech_v1_messages__message_id__speech_post"];
         delete?: never;
@@ -1443,23 +1508,6 @@ export interface paths {
         patch: operations["update_agent_v1_family_agents__agent_id__patch"];
         trace?: never;
     };
-    "/v1/family/agents/{agent_id}/voice-consent": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Voice Consent */
-        post: operations["voice_consent_v1_family_agents__agent_id__voice_consent_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/family/links/{link_id}/shared": {
         parameters: {
             query?: never;
@@ -1506,108 +1554,6 @@ export interface paths {
         /** Publish */
         post: operations["publish_v1_family_sessions__session_id__share_post"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/family/voice-capabilities": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Capabilities */
-        get: operations["capabilities_v1_family_voice_capabilities_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/family/agents/{agent_id}/voice/enroll": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Enroll */
-        post: operations["enroll_v1_family_agents__agent_id__voice_enroll_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/family/agents/{agent_id}/voice/preview": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Preview */
-        post: operations["preview_v1_family_agents__agent_id__voice_preview_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/family/agents/{agent_id}/voice/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Resume */
-        post: operations["resume_v1_family_agents__agent_id__voice_resume_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/family/agents/{agent_id}/voice/pause": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Pause */
-        post: operations["pause_v1_family_agents__agent_id__voice_pause_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/family/agents/{agent_id}/voice": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Voice */
-        delete: operations["delete_voice_v1_family_agents__agent_id__voice_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2540,6 +2486,25 @@ export interface components {
              */
             interim: boolean;
         };
+        /** DemoAccount */
+        DemoAccount: {
+            /** Email */
+            email: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "patient" | "nurse" | "doctor" | "caregiver";
+            /** Ui Language */
+            ui_language: string;
+        };
+        /** DemoLoginRequest */
+        DemoLoginRequest: {
+            /** Email */
+            email: string;
+        };
         /** DemoSignInOptions */
         DemoSignInOptions: {
             /** Family Example */
@@ -2760,19 +2725,6 @@ export interface components {
             caregiver_name: string;
             /** Enabled */
             enabled: boolean;
-            /** Patient Voice Consent */
-            patient_voice_consent: boolean;
-            /**
-             * Voice Status
-             * @enum {string}
-             */
-            voice_status: "none" | "enrolling" | "ready" | "paused" | "deleting" | "deleted";
-            /** Voice Kind */
-            voice_kind: ("sample" | "personal") | null;
-            /** Voice Can Resume */
-            voice_can_resume: boolean;
-            /** Voice Version */
-            voice_version: number;
             /** Version */
             version: number;
         };
@@ -2861,8 +2813,6 @@ export interface components {
         };
         /** FamilyHomeOut */
         FamilyHomeOut: {
-            /** Pending Voice Deletions */
-            pending_voice_deletions: number;
             /** Links */
             links: components["schemas"]["FamilyLinkOut"][];
             /** Agents */
@@ -3065,13 +3015,6 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
-        /** FamilyVoiceConsent */
-        FamilyVoiceConsent: {
-            /** Expected Version */
-            expected_version: number;
-            /** Allow */
-            allow: boolean;
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3160,6 +3103,18 @@ export interface components {
             /** Note */
             note: string;
         };
+        /** LiveKitMedia */
+        LiveKitMedia: {
+            /** Url */
+            url: string;
+            /** Token */
+            token: string;
+            /**
+             * Identity
+             * @enum {string}
+             */
+            identity: "caller" | "callee";
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Email */
@@ -3223,6 +3178,10 @@ export interface components {
             capabilities: string[];
             /** Csrf Token */
             csrf_token: string;
+            /** Session Expires At */
+            session_expires_at?: string | null;
+            /** Practice Expires At */
+            practice_expires_at?: string | null;
         };
         /** MediaTokenOut */
         MediaTokenOut: {
@@ -3236,6 +3195,15 @@ export interface components {
             identity: string;
             /** Expires In S */
             expires_in_s: number;
+            /**
+             * Provider
+             * @default webrtc
+             * @enum {string}
+             */
+            provider: "webrtc" | "livekit";
+            livekit?: components["schemas"]["LiveKitMedia"] | null;
+            /** Ice Servers */
+            ice_servers?: (components["schemas"]["TurnServer"] | components["schemas"]["StunServer"])[];
         };
         /** MessageCreatedPayload */
         MessageCreatedPayload: {
@@ -3298,15 +3266,6 @@ export interface components {
             items: components["schemas"]["MessageOut"][];
             /** Next Before */
             next_before: string | null;
-        };
-        /** MyVoiceOut */
-        MyVoiceOut: {
-            /** Has Voice */
-            has_voice: boolean;
-            /** Voice Id */
-            voice_id?: string | null;
-            /** Live Available */
-            live_available: boolean;
         };
         /** NudgeCreatedPayload */
         NudgeCreatedPayload: {
@@ -3492,29 +3451,69 @@ export interface components {
             /** Role */
             role: string;
         };
-        /** PreferencesRequest */
-        PreferencesRequest: {
-            /** Preferred Language */
-            preferred_language: string;
+        /** PracticeJoin */
+        PracticeJoin: {
+            /** Code */
+            code: string;
         };
-        /** PreviewLanguage */
-        PreviewLanguage: {
+        /** PracticePair */
+        PracticePair: {
+            /** Code */
+            code: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "patient" | "nurse";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        /** PracticeStart */
+        PracticeStart: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "patient" | "nurse";
             /**
              * Language
              * @default en
              * @enum {string}
              */
-            language: "en" | "zh";
+            language: "ms" | "en" | "zh";
         };
-        /** PreviewVoiceRequest */
-        PreviewVoiceRequest: {
-            /** Text */
-            text: string;
+        /** PreferencesRequest */
+        PreferencesRequest: {
+            /** Preferred Language */
+            preferred_language: string;
+        };
+        /** ProviderOptions */
+        ProviderOptions: {
             /**
-             * Language
-             * @default en
+             * Active
+             * @enum {string}
              */
-            language: string;
+            active: "gemini" | "openai";
+            /**
+             * Default
+             * @enum {string}
+             */
+            default: "gemini" | "openai";
+            /** Configured */
+            configured: ("gemini" | "openai")[];
+            /** Overridden */
+            overridden: boolean;
+        };
+        /** ProviderSelection */
+        ProviderSelection: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "gemini" | "openai" | "default";
         };
         /**
          * ReadbackOut
@@ -3728,13 +3727,6 @@ export interface components {
         ReminderUpdatedPayload: {
             reminder: components["schemas"]["ReminderOut"];
         };
-        /** ReplicateVoiceRequest */
-        ReplicateVoiceRequest: {
-            /** Source Audio B64 */
-            source_audio_b64: string;
-            /** Consent Audio B64 */
-            consent_audio_b64: string;
-        };
         /** SegmentCorrectionRequest */
         SegmentCorrectionRequest: {
             /** Expected Revision */
@@ -3818,6 +3810,15 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** SignInOptions */
+        SignInOptions: {
+            /** Practice */
+            practice: boolean;
+            /** Caregiver Signup */
+            caregiver_signup: boolean;
+            /** Demo Accounts */
+            demo_accounts: components["schemas"]["DemoAccount"][];
+        };
         /** SlotOut */
         SlotOut: {
             /**
@@ -3863,16 +3864,16 @@ export interface components {
              */
             acknowledge_ai: boolean;
             /**
-             * Use Family Voice
-             * @default false
-             */
-            use_family_voice: boolean;
-            /**
              * Mode
              * @default voice
              * @enum {string}
              */
             mode: "voice" | "text";
+        };
+        /** StunServer */
+        StunServer: {
+            /** Urls */
+            urls: string[];
         };
         /**
          * SuggestionOut
@@ -4106,6 +4107,15 @@ export interface components {
             source_id: string;
             translation: components["schemas"]["MachineTranslation"];
         };
+        /** TurnServer */
+        TurnServer: {
+            /** Urls */
+            urls: string[];
+            /** Username */
+            username: string;
+            /** Credential */
+            credential: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -4118,37 +4128,6 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
-        };
-        /** VoiceCapabilities */
-        VoiceCapabilities: {
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "live" | "fixture" | "unavailable";
-        };
-        /** VoiceEnrollment */
-        VoiceEnrollment: {
-            /** Expected Version */
-            expected_version: number;
-            /**
-             * Consent
-             * @constant
-             */
-            consent: true;
-            /**
-             * Use Fixture
-             * @default false
-             */
-            use_fixture: boolean;
-            /** Audio Wav Base64 */
-            audio_wav_base64?: string | null;
-            /**
-             * Language
-             * @default en
-             * @enum {string}
-             */
-            language: "en" | "zh";
         };
         /** WellbeingOut */
         WellbeingOut: {
@@ -4193,6 +4172,165 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_in_options_v1_auth_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInOptions"];
+                };
+            };
+        };
+    };
+    demo_login_v1_auth_demo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_practice_v1_auth_practice_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticeStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_practice_v1_auth_practice_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    pair_practice_v1_auth_practice_pair_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticePair"];
+                };
+            };
+        };
+    };
+    join_practice_v1_auth_practice_join_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticeJoin"];
             };
         };
         responses: {
@@ -4364,6 +4502,59 @@ export interface operations {
             };
         };
     };
+    provider_options_v1_settings_ai_provider_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOptions"];
+                };
+            };
+        };
+    };
+    set_provider_v1_settings_ai_provider_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderSelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOptions"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     status_v1_status_get: {
         parameters: {
             query?: never;
@@ -4380,113 +4571,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceStatus"];
-                };
-            };
-        };
-    };
-    get_my_voice_v1_me_voice_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MyVoiceOut"];
-                };
-            };
-        };
-    };
-    delete_my_voice_v1_me_voice_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MyVoiceOut"];
-                };
-            };
-        };
-    };
-    replicate_my_voice_v1_me_voice_replicate_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReplicateVoiceRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MyVoiceOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    preview_my_voice_v1_me_voice_preview_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PreviewVoiceRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                    "audio/wav": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6887,41 +6971,6 @@ export interface operations {
             };
         };
     };
-    voice_consent_v1_family_agents__agent_id__voice_consent_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FamilyVoiceConsent"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FamilyAgentOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     shared_v1_family_links__link_id__shared_get: {
         parameters: {
             query?: never;
@@ -7007,193 +7056,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FamilyReviewOut"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    capabilities_v1_family_voice_capabilities_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VoiceCapabilities"];
-                };
-            };
-        };
-    };
-    enroll_v1_family_agents__agent_id__voice_enroll_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VoiceEnrollment"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    preview_v1_family_agents__agent_id__voice_preview_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["PreviewLanguage"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "audio/wav": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    resume_v1_family_agents__agent_id__voice_resume_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FamilyVersion"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    pause_v1_family_agents__agent_id__voice_pause_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FamilyVersion"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_voice_v1_family_agents__agent_id__voice_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                agent_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FamilyVersion"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

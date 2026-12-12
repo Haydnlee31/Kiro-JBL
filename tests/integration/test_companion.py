@@ -4,6 +4,7 @@ check-ins confirmed by the patient, in-app nudges only, memory opt-in, and acces
 from __future__ import annotations
 
 from datetime import datetime
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -29,6 +30,25 @@ async def _enable(lin, **kw):
     r = await lin.patch("/v1/companion/profile", {"enabled": True, "acknowledge_ai": True, **kw})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+async def test_ending_companion_retires_its_voice_socket(login, drain):
+    from kiro_api.rtc import rtc_hub
+
+    patient = await login("lin")
+    await _enable(patient)
+    data = (await patient.post("/v1/companion/sessions", {"mode": "voice"})).json()
+    room = data["media"]["room"]
+    session = data["session"]["id"]
+    socket = AsyncMock()
+    rtc_hub.companion[room] = {socket}
+    try:
+        assert (await patient.post(f"/v1/companion/sessions/{session}/end")).status_code == 200
+        await drain()
+        socket.close.assert_awaited_once_with(code=1000, reason="room_closed")
+        assert room not in rtc_hub.companion
+    finally:
+        rtc_hub.companion.pop(room, None)
 
 
 class ScriptedBrain:

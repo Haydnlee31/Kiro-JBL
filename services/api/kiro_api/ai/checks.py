@@ -29,6 +29,8 @@ _EN_NEG = re.compile(r"\b(not|no|never|none|nothing|without|neither|nor|cannot|c
 
 
 def _cn_to_int(s: str) -> int | None:
+    if s and all(char in _CN_DIGITS for char in s):
+        return int("".join(str(_CN_DIGITS[char]) for char in s)) if len(s) <= 100 else None
     total, section, num = 0, 0, 0
     for ch in s:
         if ch in _CN_DIGITS:
@@ -85,8 +87,6 @@ def numbers_en(text: str) -> list[float]:
     for w in re.findall(r"\b[A-Z][a-z]{2,8}\b", text):  # capitalized month names only ("may" the verb is ignored)
         if w in _EN_MONTHS:
             out.append(float(_EN_MONTHS[w]))
-    if re.search(r"\b(a|an) (half)\b", low):
-        out.append(0.5)
     return out
 
 
@@ -121,27 +121,47 @@ def _neg_count(text: str, lang: str) -> int:
     return len(_EN_NEG.findall(text))
 
 
+_CLOCK = re.compile(
+    r"(?<![\d.:])(?P<hour>\d{1,2})(?::(?P<minute>[0-5]\d))?\s*"
+    r"(?P<period>a\.?m\.?|p\.?m\.?|pagi|petang|malam|tengah hari)(?![a-z])"
+    r"|(?<![\d:])(?P<full>[01]?\d|2[0-3]):(?P<minutes>[0-5]\d)(?!\d)", re.I,
+)
+_ZH_CLOCK = re.compile(
+    r"(?P<period>上午|早上|凌晨|下午|晚上|中午)(?P<hour>\d{1,2}|[零〇一二两兩三四五六七八九十]{1,3})[点點时時]"
+    r"(?:(?P<half>半)|(?P<minute>\d{1,2}|[零〇一二两兩三四五六七八九十]{1,3})分)?",
+)
+
+
+def _quantities_and_times(text: str, lang: str) -> tuple[list[float], list[int]]:
+    times: list[int] = []
+
+    def parse_number(value: str) -> int:
+        return int(value) if value.isdecimal() else _cn_to_int(value) or 0
+
+    def collect(match: re.Match) -> str:
+        fields = match.groupdict()
+        if fields.get("full"):
+            times.append(60 * int(fields["full"]) + int(fields["minutes"]))
+            return " "
+        hour = parse_number(fields["hour"])
+        minute = 30 if fields.get("half") else parse_number(fields["minute"] or "0")
+        if not 1 <= hour <= 12 or minute >= 60:
+            return match[0]
+        period = fields["period"].lower().replace(".", "")
+        afternoon = period in ("pm", "petang", "malam", "tengah hari", "下午", "晚上", "中午")
+        times.append(60 * (hour % 12 + (12 if afternoon else 0)) + minute)
+        return " "
+
+    remaining = _CLOCK.sub(collect, _ZH_CLOCK.sub(collect, text))
+    return sorted(_nums(remaining, lang)), sorted(times)
+
+
 def crosscheck(source: str, source_lang: str, target: str, target_lang: str) -> list[str]:
     """Return review reasons when numbers/weekdays or negation do not line up across languages."""
     if not source.strip() or not target.strip() or source_lang == target_lang:
         return []
     reasons: list[str] = []
-    s_nums = sorted(set(_nums(source, source_lang)))
-    t_nums = sorted(set(_nums(target, target_lang)))
-    # Hours: "下午三点" may become "3 pm" or "15:00"; accept 12h/24h equivalence.
-    def norm(xs: list[float]) -> set[float]:
-        s = set()
-        for x in xs:
-            s.add(x)
-            if 1 <= x <= 12 and x == int(x):
-                s.add(x + 12)
-            if 13 <= x <= 24 and x == int(x):
-                s.add(x - 12)
-        return s
-
-    missing = [x for x in s_nums if x not in norm(t_nums) and x != 0]
-    extra = [x for x in t_nums if x not in norm(s_nums) and x != 0]
-    if missing or extra:
+    if _quantities_and_times(source, source_lang) != _quantities_and_times(target, target_lang):
         reasons.append("number_mismatch")
     s_neg = _neg_count(source, source_lang) > 0
     t_neg = _neg_count(target, target_lang) > 0

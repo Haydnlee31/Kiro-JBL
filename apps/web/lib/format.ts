@@ -152,11 +152,22 @@ export function shortName(name: string | null | undefined) {
 
 /** Slot as two lines: "Thu 3 Dec" and "3:00 – 3:30 pm". Always in the given timezone. */
 export function slotParts(startsIso: string, endsIso: string | null | undefined, tz: string = DEFAULT_TZ) {
-  const s = new Date(startsIso);
-  const day = new Intl.DateTimeFormat("en-SG", { timeZone: tz, weekday: "short", day: "numeric", month: "short" }).format(s);
-  const t = (d: Date) => new Intl.DateTimeFormat("en-SG", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(d);
-  const time = endsIso ? `${t(s).replace(/\s?(am|pm)$/i, "")} – ${t(new Date(endsIso))}` : t(s);
-  return { day, time, weekday: new Intl.DateTimeFormat("en-SG", { timeZone: tz, weekday: "long" }).format(s) };
+  const start = new Date(startsIso);
+  const finish = endsIso ? new Date(endsIso) : null;
+  const dates = new Intl.DateTimeFormat("en-SG", { timeZone: tz, weekday: "short", day: "numeric", month: "short" });
+  const day = dates.format(start);
+  const offsetChanges = finish && tzLabel(tz, start) !== tzLabel(tz, finish);
+  const times = new Intl.DateTimeFormat("en-SG", {
+    timeZone: tz, hour: "numeric", minute: "2-digit", timeZoneName: offsetChanges ? "shortOffset" : undefined,
+  });
+  let time = times.format(start);
+  if (finish) {
+    const endDay = dates.format(finish);
+    time = day === endDay && !offsetChanges
+      ? times.formatRange(start, finish)
+      : `${time} – ${day === endDay ? "" : `${endDay}, `}${times.format(finish)}`;
+  }
+  return { day, time, weekday: new Intl.DateTimeFormat("en-SG", { timeZone: tz, weekday: "long" }).format(start) };
 }
 
 /** "just now", "20 s ago", "4 min ago", "2 h ago", "3 Dec". `now` lets callers tick. */

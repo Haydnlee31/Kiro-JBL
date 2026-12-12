@@ -1,26 +1,8 @@
 "use client";
 // Shared helpers for the human call screens (patient and nurse). See lib/callAssist.ts for the rules.
 import { type RefObject, useCallback, useEffect, useReducer, useRef } from "react";
-import type { Call, TranscriptSegment } from "@kiro/contracts";
-import { type CallRole, hasTranslatedLine, initialNudge, nudgeReducer, shouldAutoConsent } from "@/lib/callAssist";
-
-// Remembered across remounts (e.g. the nurse switching conversations) so a failed or refused default is not retried.
-const tried = new Set<string>();
-
-/** Turn captions on by default once per call, for this screen's own person only. */
-export function useAutoCaptions(call: Call, role: CallRole, captionsAllowed: boolean, setConsent: (on: boolean) => Promise<unknown>) {
-  const setRef = useRef(setConsent);
-  setRef.current = setConsent;
-  useEffect(() => {
-    if (!shouldAutoConsent(call, role, captionsAllowed, tried)) return;
-    tried.add(`${call.id}:${role}`);
-    void Promise.resolve()
-      .then(() => setRef.current(true))
-      .catch(() => {
-        /* the manual switch stays available */
-      });
-  }, [call, role, captionsAllowed]);
-}
+import type { TranscriptSegment } from "@kiro/contracts";
+import { hasTranslatedLine, initialNudge, nudgeReducer } from "@/lib/callAssist";
 
 /**
  * The gentle "Listen to Kiro" offer. `eligible`: different languages, Listen available and off, captions on.

@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import json
-import logging
+import asyncio
 import uuid
-from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,22 +12,31 @@ from ..auth import Actor, authorized_conversation, current_actor, staff_actor
 from ..config import get_settings
 from ..core import AppError, append_event, audit, conflict, invalid, not_found, now
 from ..db import get_db
-from ..domain.calls import OPEN_STATES, call_event_message, emit_call, is_terminal, start_call, transition
+from ..domain.calls import (
+    LIVEKIT_PREFIX,
+    OPEN_STATES,
+    call_event_message,
+    can_join,
+    emit_call,
+    is_terminal,
+    start_call,
+    transition,
+)
 from ..domain.drafts import mark_dependents_stale
+from ..domain.transcripts import stop_pending_batches
 from ..languages import caption_route, text_language
 from ..models import Call, Conversation, Patient, Readback, TranscriptSegment
-from ..rtc import mint_media_token, rtc_hub
+from ..rtc import ice_servers, mint_media_token, rtc_hub
 from ..serial import call_out, readback_out, segment_out
 from ..tasks import spawn
 
-log = logging.getLogger("kiro.calls")
 router = APIRouter(prefix="/v1", tags=["calls"])
 
 
 async def _participant_call(db: AsyncSession, actor: Actor, call_id: uuid.UUID, lock: bool = False) -> Call:
     q = select(Call).where(Call.id == call_id)
     if lock:
-        q = q.with_for_update()
+        q = q.with_for_update().execution_options(populate_existing=True)
     call = (await db.execute(q)).scalar_one_or_none()
     if call is None or actor.id not in (call.caller_user_id, call.callee_user_id):
         raise not_found("call")
@@ -47,12 +54,14 @@ async def _viewable_call(db: AsyncSession, actor: Actor, call_id: uuid.UUID) -> 
     return call
 
 
-async def _delete_room(room: str, grace_s: float = 2.0) -> None:
-    """Close active WebRTC signaling & assist sockets for this call room after a short grace period."""
-    import asyncio
+async def _delete_room(room: str, call_id: uuid.UUID, grace_s: float = 2.0) -> None:
+    """Stop forwarded audio immediately; allow final assist messages a short grace period."""
+    if room.startswith(LIVEKIT_PREFIX) and get_settings().call_media_provider == "livekit":
+        from ..livekit_media import close_room
 
+        spawn(close_room(room))
     await asyncio.sleep(grace_s)
-    await rtc_hub.retire_room(room)
+    await rtc_hub.retire_room(room, call_id)
 
 
 @router.post("/conversations/{conversation_id}/calls", response_model=S.CallOut)
@@ -119,6 +128,7 @@ async def decline(call_id: uuid.UUID, req: S.CallTransitionRequest, actor: Actor
     await emit_call(db, done)
     await call_event_message(db, done, "Call declined. You can leave a message or request a callback.", "declined")
     await db.commit()
+    spawn(_delete_room(done.room_name, done.id))
     return await call_out(db, done)
 
 
@@ -134,7 +144,7 @@ async def cancel(call_id: uuid.UUID, actor: Actor = Depends(current_actor), db: 
         raise conflict("call_state_conflict", "This call is no longer ringing.")
     await emit_call(db, done)
     await db.commit()
-    spawn(_delete_room(done.room_name))
+    spawn(_delete_room(done.room_name, done.id))
     return await call_out(db, done)
 
 
@@ -155,30 +165,46 @@ async def end(call_id: uuid.UUID, actor: Actor = Depends(current_actor), db: Asy
     await emit_call(db, done)
     await audit(db, actor.id, "call.end", "call", call_id, entity_version=done.version)
     await db.commit()
-    spawn(_delete_room(done.room_name))
+    spawn(_delete_room(done.room_name, done.id))
     return await call_out(db, done)
 
 
 @router.post("/calls/{call_id}/media-token", response_model=S.MediaTokenOut)
-async def media_token(call_id: uuid.UUID, actor: Actor = Depends(current_actor), db: AsyncSession = Depends(get_db)):
-    """Short-lived HMAC token scoped to this call's room and this participant for Firebase WebRTC + WebSocket assist."""
+async def media_token(call_id: uuid.UUID, response: Response, actor: Actor = Depends(current_actor),
+                      db: AsyncSession = Depends(get_db)):
+    """Issue separate credentials for the Kiro socket and, when selected, the LiveKit room."""
     s = get_settings()
-    call = await _participant_call(db, actor, call_id)
-    allowed = ("accepted", "active", "reconnecting") + (("ringing",) if actor.id == call.caller_user_id else ())
-    if call.status not in allowed:
+    call = await _participant_call(db, actor, call_id, lock=s.call_media_provider == "webrtc")
+    if not can_join(call, actor.id):
         raise conflict("call_not_joinable", f"Call is {call.status}.")
+    livekit = None
+    ttl_s = s.media_token_ttl_s
+    if call.room_name.startswith(LIVEKIT_PREFIX) != (s.call_media_provider == "livekit"):
+        raise AppError(503, "media_unavailable", "The audio provider changed. Please start a new call.")
+    if s.call_media_provider == "livekit":
+        from ..livekit_media import credentials, ensure_room
+
+        await db.commit()
+        await ensure_room(call.room_name)
+        call = await _participant_call(db, actor, call_id, lock=True)
+        if not can_join(call, actor.id):
+            raise conflict("call_not_joinable", f"Call is {call.status}.")
+        ttl_s = min(ttl_s, s.livekit_token_ttl_s)
+        livekit = credentials(call.room_name, actor.id == call.caller_user_id, ttl_s)
     identity = f"user:{actor.id}"
     token = mint_media_token(
         room=call.room_name,
         identity=identity,
-        name=actor.user.display_name,
-        metadata={"role": actor.role, "call_id": str(call.id)},
-        ttl_s=s.media_token_ttl_s,
+        name="",
+        metadata={"role": actor.role, "call_id": str(call.id), "session_id": str(actor.session.id)},
+        ttl_s=ttl_s,
     )
     await audit(db, actor.id, "call.media_token", "call", call.id)
     await db.commit()
+    response.headers["Cache-Control"] = "no-store"
     return S.MediaTokenOut(url=s.ws_public_url, token=token, room=call.room_name, identity=identity,
-                           expires_in_s=s.media_token_ttl_s)
+                           expires_in_s=ttl_s, provider=s.call_media_provider, livekit=livekit,
+                           ice_servers=ice_servers(s) if s.call_media_provider == "webrtc" else [])
 
 
 @router.post("/calls/{call_id}/transcription-consent", response_model=S.CallOut)
@@ -187,17 +213,21 @@ async def consent(call_id: uuid.UUID, req: S.ConsentRequest, actor: Actor = Depe
     call = await _participant_call(db, actor, call_id, lock=True)
     if is_terminal(call.status):
         raise conflict("call_ended", "This call has ended.")
+    if req.consent and caption_route(get_settings(), call.patient_language) == "unavailable":
+        raise conflict("language_unavailable", "Captions are not available for this call. You can keep talking.")
     if actor.role == "patient":
-        if req.consent and caption_route(get_settings(), call.patient_language) == "unavailable":
-            raise conflict("language_unavailable", "Captions are not available for this language yet. The call still works.")
         call.patient_consent = req.consent
     else:
         call.staff_consent = req.consent
+    if not req.consent:
+        await stop_pending_batches(db, call)
     call.version += 1
     await emit_call(db, call)
     await audit(db, actor.id, "call.consent", "call", call.id, entity_version=call.version,
                 outcome="granted" if req.consent else "withdrawn")
     await db.commit()
+    if not req.consent:
+        await rtc_hub.silence(call.id)
     return await call_out(db, call)
 
 
@@ -220,6 +250,8 @@ async def interpreter(call_id: uuid.UUID, req: S.InterpreterRequest, actor: Acto
         await emit_call(db, call)
         await audit(db, actor.id, "call.interpreter", "call", call.id, outcome="on" if req.enabled else "off")
         await db.commit()
+        if not req.enabled:
+            await rtc_hub.silence(call.id, actor.id)
     return await call_out(db, call)
 
 

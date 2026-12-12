@@ -101,11 +101,16 @@ async def offer_out(db: AsyncSession, sg) -> S.OfferOut:
     """Patient-visible view of a SENT suggestion. Never call this for a suggestion that was not sent."""
     from .models import Appointment, Patient
 
-    appt = await db.get(Appointment, sg.appointment_id) if sg.appointment_id else None
+    kind = "Follow-up review"
+    if sg.appointment_id:
+        query = select(Appointment.kind).where(Appointment.id == sg.appointment_id, Appointment.patient_id == sg.patient_id)
+        if get_settings().app_env == "production":
+            query = query.where(Appointment.synthetic.is_(False))
+        kind = await db.scalar(query)
     patient = await db.get(Patient, sg.patient_id)
     return S.OfferOut(
         id=sg.id, conversation_id=sg.conversation_id, status=_OFFER_STATUS.get(sg.status, "expired"),  # type: ignore[arg-type]
-        tool=sg.tool, appointment_kind=appt.kind if appt else "Follow-up review", starts_at=sg.starts_at,
+        tool=sg.tool, appointment_kind=kind, starts_at=sg.starts_at,
         ends_at=sg.ends_at, timezone=sg.timezone, clinician=sg.clinician, location=sg.location,
         previous_starts_at=sg.previous_starts_at, text=sg.offer_text or "", language=text_language(patient.preferred_language),
         responded_at=sg.responded_at, message_id=sg.offer_message_id,

@@ -1,6 +1,6 @@
 """Text AI adapters: Translator, ReplyDrafter, Summarizer, SpeechSynthesizer.
 
-Each has a deterministic mock and a Gemini 4 Neon (Interactions API) / Gemini 3.8 TTS implementation.
+The live adapters share prompts, output schemas, and local checks across Gemini and OpenAI.
 Missing credentials yield an explicit `UnavailableAdapter`: callers surface that state rather than fabricating output.
 """
 
@@ -14,15 +14,23 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from jsonschema import Draft202012Validator
+
 from ..config import Settings, get_settings
-from . import prompts
+from . import AIUnavailable, prompts
 from .checks import crosscheck
 
 log = logging.getLogger("kiro.ai")
 
 
-class AIUnavailable(Exception):
-    """Raised when the configured AI route cannot produce output (no credentials, outage, refusal, bad JSON)."""
+def validated_json(text: str, schema: dict) -> dict:
+    try:
+        value = json.loads(text)
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise AIUnavailable("Provider returned invalid JSON") from exc
+    if not Draft202012Validator(schema).is_valid(value):
+        raise AIUnavailable("Provider response did not match the required schema")
+    return value
 
 
 # ---------------------------------------------------------------- result types
@@ -92,21 +100,39 @@ LANG_NAMES = {
 
 # ---------------------------------------------------------------- mock implementations (deterministic, no network)
 
-_MOCK_ZH = {
-    "Thank you for your message. A nurse will review your question and reply soon.":
-        "谢谢您的留言。护士会查看您的问题，并尽快回复您。",
-}
+_SAMPLE_PHRASES = (
+    {
+        "en": "Could I reschedule my appointment?",
+        "zh": "请问我的预约可以改期吗？",
+        "ms": "Boleh saya tukar tarikh janji temu saya?",
+    },
+    {
+        "en": "Thank you for your message. A nurse will review your question and reply soon.",
+        "zh": "谢谢您的留言。护士会查看您的问题，并尽快回复您。",
+        "ms": "Terima kasih atas mesej anda. Jururawat akan menyemak soalan anda dan membalasnya tidak lama lagi.",
+    },
+    {
+        "en": "What time works for you?",
+        "zh": "您什么时间方便？",
+        "ms": "Pukul berapa yang sesuai untuk anda?",
+    },
+    {"en": "Thank you!", "zh": "谢谢！", "ms": "Terima kasih!"},
+)
 
 
 class MockTranslator:
     name = "mock-translator"
 
+    def __init__(self, samples_only: bool = False):
+        self.samples_only = samples_only
+
     async def translate(self, text, source, target, glossary=None):
         if source == target:
             return TranslationResult(text, source, target, provider=self.name)
-        if target == "zh" and text in _MOCK_ZH:
-            out = _MOCK_ZH[text]
-        else:
+        out = next((phrase.get(target) for phrase in _SAMPLE_PHRASES if phrase.get(source) == text), None)
+        if out is None:
+            if self.samples_only:
+                raise AIUnavailable("Practice only translates sample phrases.")
             out = text
         return TranslationResult(
             text=out,
@@ -221,17 +247,19 @@ class UnavailableAdapter:
 
 # ---------------------------------------------------------------- Gemini 4 Neon (Interactions API) implementations
 
-_genai_clients: dict[tuple[str, str], Any] = {}
+_genai_clients: dict[tuple[str, str, float], Any] = {}
 
 
 def _gemini_client(settings: Settings, api_version: str = "v1"):
     """Pooled Google GenAI SDK client per (api_key, api_version)."""
     from google import genai
 
-    key = (settings.gemini_api_key, api_version)
+    key = (settings.gemini_api_key, api_version, settings.ai_timeout_s)
     c = _genai_clients.get(key)
     if c is None:
-        http_opts = {"api_version": api_version} if api_version != "v1" else None
+        http_opts = {"timeout": int(settings.ai_timeout_s * 1000)}
+        if api_version != "v1":
+            http_opts["api_version"] = api_version
         c = _genai_clients[key] = genai.Client(api_key=settings.gemini_api_key, http_options=http_opts)
     return c
 
@@ -239,7 +267,7 @@ def _gemini_client(settings: Settings, api_version: str = "v1"):
 async def warm_connection(settings: Settings | None = None) -> None:
     """Pre-open pooled HTTPS/TLS connections to Gemini (v1 + v1beta) so the very first turn has no cold start."""
     s = settings or get_settings()
-    if not s.live_ai_configured:
+    if s.ai_provider != "gemini" or not s.live_ai_configured:
         return
 
     def _ping() -> None:
@@ -288,7 +316,23 @@ async def _structured_stream(
     on_early,
     thinking_level: str | None = None,
 ) -> dict:
-    """Stream strict JSON via Gemini Interactions API; fire `on_early(value)` as soon as `early_field` completes."""
+    """Deliver the first complete caption string, then validate the full provider response."""
+    buf, fired = "", False
+
+    async def consume(delta: str) -> None:
+        nonlocal buf, fired
+        buf += delta
+        if not fired:
+            value = _early_string_field(buf, early_field)
+            if value is not None:
+                fired = True
+                await on_early(value)
+
+    if settings.ai_provider == "openai":
+        from .openai_provider import structured_text
+
+        text = await structured_text(settings, model, system, user, schema, name, consume)
+        return validated_json(text, schema)
     client = _gemini_client(settings, "v1")
     payload = json.dumps(user, ensure_ascii=False, default=str)
     gen_cfg = {"thinking_level": thinking_level or settings.gemini_translation_thinking_level}
@@ -316,7 +360,6 @@ async def _structured_stream(
             loop.call_soon_threadsafe(queue.put_nowait, ("err", e))
 
     producer = asyncio.create_task(asyncio.to_thread(_produce))
-    buf, fired = "", False
     try:
         while True:
             kind, val = await asyncio.wait_for(queue.get(), settings.ai_timeout_s)
@@ -325,12 +368,7 @@ async def _structured_stream(
                 raise AIUnavailable(f"Provider error ({type(val).__name__})") from val
             if kind == "done":
                 break
-            buf += val
-            if not fired:
-                v = _early_string_field(buf, early_field)
-                if v is not None:
-                    fired = True
-                    await on_early(v)
+            await consume(val)
     except AIUnavailable:
         raise
     except TimeoutError as e:
@@ -338,10 +376,7 @@ async def _structured_stream(
     finally:
         await asyncio.gather(producer, return_exceptions=True)
 
-    try:
-        return json.loads(buf)
-    except json.JSONDecodeError as e:
-        raise AIUnavailable("Provider returned invalid JSON") from e
+    return validated_json(buf, schema)
 
 
 async def _structured(
@@ -353,7 +388,12 @@ async def _structured(
     name: str,
     thinking_level: str | None = None,
 ) -> dict:
-    """Strict JSON-schema output via Gemini 4 Neon (Interactions API)."""
+    """Render identical strict JSON contracts through the selected provider."""
+    if settings.ai_provider == "openai":
+        from .openai_provider import structured_text
+
+        text = await structured_text(settings, model, system, user, schema, name)
+        return validated_json(text, schema)
     client = _gemini_client(settings, "v1")
     payload = json.dumps(user, ensure_ascii=False, default=str)
     gen_cfg = {"thinking_level": thinking_level or settings.gemini_orchestrator_thinking_level}
@@ -376,10 +416,7 @@ async def _structured(
     text = getattr(interaction, "output_text", None)
     if not text:
         raise AIUnavailable("Empty provider response")
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError as e:
-        raise AIUnavailable("Provider returned invalid JSON") from e
+    return validated_json(text, schema)
 
 
 _STR_LIST = {"type": "array", "items": {"type": "string"}}
@@ -457,10 +494,10 @@ SUMMARY_SCHEMA = {
 }
 
 
-class GeminiTranslator:
+class LiveTranslator:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.name = f"gemini:{settings.gemini_translation_model}"
+        self.name = settings.model_label("translation")
 
     supports_early_text = True
 
@@ -469,7 +506,7 @@ class GeminiTranslator:
             return TranslationResult(text, source, target, provider=self.name)
         args = (
             self.settings,
-            self.settings.gemini_translation_model,
+            self.settings.ai_model("translation"),
             prompts.TRANSLATION_PROMPT,
             {
                 "source_language": LANG_NAMES.get(source, source),
@@ -500,16 +537,16 @@ class GeminiTranslator:
         )
 
 
-class GeminiDrafter:
+class LiveDrafter:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.name = f"gemini:{settings.gemini_draft_model}"
+        self.name = settings.model_label("draft")
 
     async def draft(self, ctx: dict) -> DraftResult:
         ctx = {k: v for k, v in ctx.items() if k != "facts"}
         data = await _structured(
             self.settings,
-            self.settings.gemini_draft_model,
+            self.settings.ai_model("draft"),
             prompts.DRAFT_PROMPT,
             ctx,
             DRAFT_SCHEMA,
@@ -525,15 +562,15 @@ class GeminiDrafter:
         )
 
 
-class GeminiSummarizer:
+class LiveSummarizer:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.name = f"gemini:{settings.gemini_draft_model}"
+        self.name = settings.model_label("draft")
 
     async def summarize(self, ctx: dict) -> SummaryResult:
         data = await _structured(
             self.settings,
-            self.settings.gemini_draft_model,
+            self.settings.ai_model("draft"),
             prompts.SUMMARY_PROMPT,
             ctx,
             SUMMARY_SCHEMA,
@@ -619,24 +656,32 @@ def text_ai(settings: Settings | None = None) -> TextAI:
     s = settings or get_settings()
     if s.ai_mode == "mock":
         return TextAI(
-            MockTranslator(),
+            MockTranslator(samples_only=s.app_env == "practice"),
             MockDrafter(),
             MockSummarizer(),
             UnavailableAdapter("TTS disabled in mock mode"),
             "mock",
             "Mock AI: deterministic placeholder output, no provider calls.",
         )
-    if not s.gemini_api_key:
-        u = UnavailableAdapter("GEMINI_API_KEY is not configured")
-        return TextAI(u, u, u, u, "live", "Live AI selected but GEMINI_API_KEY is missing. AI assistance unavailable.")
-    speech = GeminiSpeech(s) if s.tts_enabled else UnavailableAdapter("TTS_ENABLED=false")
+    if not s.live_ai_configured:
+        detail = f"{s.ai_provider.upper()}_API_KEY is missing. AI assistance unavailable."
+        unavailable = UnavailableAdapter(detail)
+        return TextAI(unavailable, unavailable, unavailable, unavailable, "live", detail)
+    speech: SpeechSynthesizer = UnavailableAdapter("TTS_ENABLED=false")
+    if s.tts_enabled:
+        if s.ai_provider == "openai":
+            from .voice import OpenAIVoice
+
+            speech = OpenAIVoice(s, s.ai_model("tts"), s.voice_for("readaloud"), "readaloud")
+        else:
+            speech = GeminiSpeech(s)
     return TextAI(
-        GeminiTranslator(s),
-        GeminiDrafter(s),
-        GeminiSummarizer(s),
+        LiveTranslator(s),
+        LiveDrafter(s),
+        LiveSummarizer(s),
         speech,
         "live",
-        f"Live AI via Gemini ({s.gemini_orchestrator_model}).",
+        f"Live AI via {'OpenAI' if s.ai_provider == 'openai' else 'Gemini'} ({s.ai_model('orchestrator')}).",
     )
 
 

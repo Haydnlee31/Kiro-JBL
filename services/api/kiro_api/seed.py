@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import uuid
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_settings
@@ -29,7 +31,6 @@ from .models import (
     FamilyAgent,
     FamilyLink,
     FamilySessionShare,
-    FamilyVoiceDeletion,
     Organization,
     Patient,
     PatientRecordFact,
@@ -59,40 +60,21 @@ def _next_weekday(base: datetime, weekday: int, at: time, min_days: int = 2) -> 
     return datetime.combine(d, at, tzinfo=TZ)
 
 
-async def _reset_when_clones_deleted() -> bool:
-    from .domain.family_voice import lock_enrollment, request_voice_deletion
-
-    async with session_scope() as db:
-        await lock_enrollment(db, reset=True)
-        agents = (await db.scalars(select(FamilyAgent).where(
-            or_(FamilyAgent.enrollment_key.is_not(None), FamilyAgent.provider_voice_id.contains("__", autoescape=True)),
-            FamilyAgent.voice_status != "deleted").with_for_update())).all()
-        for agent in agents:
-            if (agent.enrollment_key or "").startswith("fixture-"):
-                continue  # offline samples never created a remote resource
-            if not agent.enrollment_key:
-                agent.enrollment_key = f"kiro-recover-{agent.id.hex}"
-            await request_voice_deletion(db, agent)
-        pending = await db.scalar(select(FamilyVoiceDeletion.id).where(
-            ~FamilyVoiceDeletion.enrollment_key.startswith("fixture-"), FamilyVoiceDeletion.status == "pending").limit(1))
-        if pending:
-            return False
-        await db.execute(text("SET LOCAL kiro.allow_reset = 'on'"))
-        names = ", ".join(t.name for t in reversed(Base.metadata.sorted_tables) if t.name != "app_state")
-        await db.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
-        await db.execute(text("DELETE FROM app_state WHERE key <> 'clock'"))
-        return True
+def require_demo_database() -> None:
+    settings = get_settings()
+    target = make_url(settings.database_url)
+    if (not settings.demo_controls or target.host not in ("localhost", "127.0.0.1", "::1", "postgres")
+            or target.query or not re.fullmatch(r"kiro_(?:demo|test|e2e)(?:_[a-z0-9_]{1,50})?", target.database or "")):
+        raise RuntimeError("Seeding requires a local disposable development database named kiro_demo, kiro_e2e or kiro_test.")
 
 
 async def reset_all() -> None:
-    if await _reset_when_clones_deleted():
-        return
-    from .domain.family_voice import reconcile_voice_deletions
-
-    await reconcile_voice_deletions()
-    if not await _reset_when_clones_deleted():
-        raise RuntimeError("Demo reset is waiting for Inworld voice deletion. Keep the worker running with "
-                           "the original workspace credentials, then rerun the reset after cleanup.")
+    require_demo_database()
+    async with session_scope() as db:
+        await db.execute(text("SET LOCAL kiro.allow_reset = 'on'"))
+        names = ", ".join(table.name for table in reversed(Base.metadata.sorted_tables) if table.name != "app_state")
+        await db.execute(text(f"TRUNCATE {names} RESTART IDENTITY"))
+        await db.execute(text("DELETE FROM app_state WHERE key <> 'clock'"))
 
 
 async def seed_family_example(db: AsyncSession, tan: User, conversation: Conversation, moment: datetime) -> None:
@@ -112,12 +94,6 @@ async def seed_family_example(db: AsyncSession, tan: User, conversation: Convers
     db.add(link)
     await db.flush()
     agent = FamilyAgent(link_id=link.id, caregiver_id=mei.id, name="Garden Companion")
-    if get_settings().ai_mode == "mock":
-        key = f"fixture-{uuid.uuid4().hex}"
-        agent.enrollment_key = agent.provider_voice_id = key
-        agent.voice_consented_at = agent.voice_previewed_at = earlier
-        agent.voice_status = "ready"
-        agent.voice_previously_enabled = True
     db.add(agent)
     await db.flush()
     session = CompanionSession(
@@ -192,19 +168,26 @@ async def add_malay_to_demo() -> None:
 
 
 async def seed() -> dict:
+    require_demo_database()
     async with session_scope() as db:
         t = await now(db)
         org = Organization(name="Kiro Clinic")
         db.add(org)
         await db.flush()
-        lin = Patient(org_id=org.id, display_name="Mdm Lim", preferred_language="zh", script="Hans")
+        await set_state(db, "seeded_demo", {"org_id": str(org.id)})
+        lin = Patient(org_id=org.id, display_name="Mdm Lin", preferred_language="zh", script="Hans")
+        lim = Patient(org_id=org.id, display_name="Mr Lim", preferred_language="en", script="Latn")
         tan = Patient(org_id=org.id, display_name="Mr Tan", preferred_language="en", script="Latn")
-        db.add_all([lin, tan])
+        db.add_all([lin, lim, tan])
         await db.flush()
         pw = hash_password(DEMO_PASSWORD)
         u = {
-            "lin": User(org_id=org.id, email=ACCOUNTS["lin"], display_name="Mdm Lim", role="patient",
+            "lin": User(org_id=org.id, email=ACCOUNTS["lin"], display_name=lin.display_name, role="patient",
                         password_hash=pw, patient_id=lin.id, ui_language="zh", voice_gender="female"),
+            "lim": User(org_id=org.id, email=ACCOUNTS["lim"], display_name=lim.display_name, role="patient",
+                        password_hash=pw, patient_id=lim.id, voice_gender="male"),
+            "ben": User(org_id=org.id, email=ACCOUNTS["ben"], display_name="Nurse Ben", role="nurse",
+                        password_hash=pw, voice_gender="male"),
             "tan": User(org_id=org.id, email=ACCOUNTS["tan"], display_name="Mr Tan", role="patient",
                         password_hash=pw, patient_id=tan.id, voice_gender="male"),
             "aisha": User(org_id=org.id, email=ACCOUNTS["aisha"], display_name="Nurse Aisha", role="nurse", password_hash=pw,
@@ -214,16 +197,17 @@ async def seed() -> dict:
         }
         db.add_all(u.values())
         await db.flush()
-        # Both Nurse Aisha and Dr Chen are assigned to all 3 demo patients: Mdm Lim (zh), Mr Tan (en), Puan Siti (ms).
         db.add_all([
             StaffAssignment(staff_user_id=u["aisha"].id, patient_id=lin.id),
-            StaffAssignment(staff_user_id=u["aisha"].id, patient_id=tan.id),
+            StaffAssignment(staff_user_id=u["aisha"].id, patient_id=lim.id),
+            StaffAssignment(staff_user_id=u["ben"].id, patient_id=tan.id),
             StaffAssignment(staff_user_id=u["chen"].id, patient_id=lin.id),
             StaffAssignment(staff_user_id=u["chen"].id, patient_id=tan.id),
         ])
         c_lin = Conversation(org_id=org.id, patient_id=lin.id, assigned_staff_id=u["aisha"].id, clinic_name="Kiro Clinic")
-        c_tan = Conversation(org_id=org.id, patient_id=tan.id, assigned_staff_id=u["aisha"].id, clinic_name="Kiro Clinic")
-        db.add_all([c_lin, c_tan])
+        c_tan = Conversation(org_id=org.id, patient_id=tan.id, assigned_staff_id=u["ben"].id, clinic_name="Kiro Clinic")
+        c_lim = Conversation(org_id=org.id, patient_id=lim.id, assigned_staff_id=u["aisha"].id, clinic_name="Kiro Clinic")
+        db.add_all([c_lin, c_tan, c_lim])
         await db.flush()
 
         today = t.astimezone(TZ).date()
@@ -285,10 +269,11 @@ async def seed() -> dict:
         db.add_all([
             ChatMessage(conversation_id=c_lin.id, sender_user_id=u["aisha"].id, sender_role="nurse", origin="human",
                         text="Hello, I'm Nurse Aisha from Kiro Clinic. You can message or call me here.", language="en"),
-            ChatMessage(conversation_id=c_tan.id, sender_user_id=u["aisha"].id, sender_role="nurse", origin="human",
-                        text="Hello Mr Tan, I'm Nurse Aisha from Kiro Clinic. Message or call any time.", language="en"),
+            ChatMessage(conversation_id=c_tan.id, sender_user_id=u["ben"].id, sender_role="nurse", origin="human",
+                        text="Hello Mr Tan, I'm Nurse Ben from Kiro Clinic. Message or call any time.", language="en"),
         ])
-        await seed_malay_patient(db, u["aisha"], u["chen"])
+        await seed_malay_patient(db, u["aisha"])
+        await seed_family_example(db, u["tan"], c_tan, t)
         return {"lin_conversation": str(c_lin.id), "tan_conversation": str(c_tan.id)}
 
 
@@ -318,6 +303,7 @@ if __name__ == "__main__":
     ap.add_argument("--family-demo", action="store_true", help="Add the connected synthetic family to an existing demo")
     ap.add_argument("--malay-demo", action="store_true", help="Add Puan Siti to an existing synthetic demo")
     args = ap.parse_args()
+    require_demo_database()
     if args.malay_demo:
         if args.reset or args.if_empty or args.family_demo:
             ap.error("--malay-demo is a standalone, additive operation")

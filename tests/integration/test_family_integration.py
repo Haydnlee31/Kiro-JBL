@@ -7,6 +7,7 @@ from datetime import timedelta
 import httpx
 import pytest
 from conftest import mark_online
+from family_helpers import caregiver, link_pair, ok
 from kiro_api import family_events
 from kiro_api.core import now
 from kiro_api.db import session_scope
@@ -16,7 +17,6 @@ from kiro_api.models import CompanionSession
 from kiro_api.seed import add_family_to_demo
 from sqlalchemy import update
 from test_family_sharing import enter, grants
-from test_family_voice import caregiver, link_pair, ok
 
 
 async def test_review_history_uses_current_uninterrupted_grants_and_has_no_caregiver_cursor(login):
@@ -157,7 +157,9 @@ async def test_seeded_family_uses_confirmed_real_rows_and_never_restores_withdra
         link = home["links"][0]
         assert link["patient_name"] == "Mr Tan" and link["status"] == "active"
         assert {k for k, v in link["grants"].items() if v} == {"summaries", "appointments"}
-        assert home["agents"][0]["voice_kind"] == "sample" and not home["agents"][0]["patient_voice_consent"]
+        agent = home["agents"][0]
+        assert agent["name"] == "Garden Companion" and agent["enabled"]
+        assert not any("voice" in field for field in (*home, *agent))
         data = ok(await browser.get(f"/v1/family/links/{link['id']}/shared"))
         assert len(data["recaps"]) == len(data["appointments"]) == 1
         assert not data["checkins"] and not data["transcripts"] and not data["instructions"]

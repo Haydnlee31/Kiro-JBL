@@ -1,10 +1,9 @@
 import Image from "next/image";
-import type { KiroAvatarState } from "../brand/KiroAvatar";
 import sprout from "./family-sprout.webp";
 import styles from "./FamilyAvatar.module.css";
 
 /** Decorative beside the companion's name or live status. */
-export function FamilyAvatar({ size, state = "idle" }: { size: number; state?: KiroAvatarState }) {
+export function FamilyAvatar({ size, state = "idle" }: { size: number; state?: "idle" | "thinking" }) {
   return (
     <span
       className={styles.avatar}

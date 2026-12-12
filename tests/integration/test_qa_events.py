@@ -12,7 +12,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
-from conftest import mark_online
+from conftest import allow_captions, mark_online
 from kiro_api import tasks
 from kiro_api import ws as wsmod
 from kiro_api.core import set_state
@@ -121,6 +121,7 @@ async def test_full_journey_patient_stream_has_no_staff_only_data(login):
     # Call with captions.
     call = (await lin.post(f"/v1/conversations/{conv['id']}/calls", {})).json()
     call = (await aisha.post(f"/v1/calls/{call['id']}/accept", {"expected_version": call["version"]})).json()
+    await allow_captions(call["id"], lin, aisha)
     cid = uuid.UUID(call["id"])
     s1 = await T.open_segment(cid, uuid.UUID(lin.me["id"]), "patient", None, "zh", "test")
     await T.finalize_segment(s1, "我想改预约。")
@@ -177,6 +178,7 @@ async def test_staff_correction_note_not_sent_to_patient(login):
     await mark_online("nurse.aisha@demo.kiro")
     call = (await lin.post(f"/v1/conversations/{conv['id']}/calls", {})).json()
     call = (await aisha.post(f"/v1/calls/{call['id']}/accept", {"expected_version": call["version"]})).json()
+    await allow_captions(call["id"], lin, aisha)
     s = await T.open_segment(uuid.UUID(call["id"]), uuid.UUID(lin.me["id"]), "patient", None, "zh", "test")
     await T.finalize_segment(s, "我想改预约到星期四。")
     tr = (await aisha.get(f"/v1/calls/{call['id']}/transcript")).json()

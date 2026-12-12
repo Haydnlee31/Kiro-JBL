@@ -7,10 +7,10 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+from family_helpers import caregiver, link_pair, ok
 from kiro_api.db import session_scope
 from kiro_api.models import Conversation, Suggestion
 from test_family_sharing import enter
-from test_family_voice import caregiver, link_pair, ok
 
 
 async def speak(patient, session, line):

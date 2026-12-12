@@ -1,20 +1,31 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { KiroLogo } from "@/components/brand/Logo";
 import { Button, Notice } from "@/components/ui";
 import { CaregiverAccountForm } from "@/components/family/CaregiverAccountForm";
 import { familyApi } from "@/lib/family";
-import { setCsrfToken } from "@/lib/api";
+import { api, setCsrfToken } from "@/lib/api";
 
 export default function CaregiverSignup() {
   const router = useRouter();
   const [zh, setZh] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    api.signInOptions().then((options) => {
+      if (!current) return;
+      if (options.caregiver_signup) setAllowed(true);
+      else router.replace("/login");
+    }).catch(() => { if (current) router.replace("/login"); });
+    return () => { current = false; };
+  }, [router]);
   const t = (en: string, cn: string) => (zh ? cn : en);
+  if (!allowed) return <main className="grid min-h-dvh place-items-center" role="status">Checking account options…</main>;
   return (
     <main lang={zh ? "zh" : "en"} className="safe-top min-h-dvh bg-bg px-5 text-ink">
       <header className="mx-auto flex h-20 max-w-5xl items-center justify-between">

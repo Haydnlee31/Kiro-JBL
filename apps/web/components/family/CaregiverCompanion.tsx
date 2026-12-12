@@ -1,16 +1,10 @@
 "use client";
 import { useState } from "react";
+import { Ellipsis } from "lucide-react";
 import { FamilyAvatar } from "./FamilyAvatar";
-import { Button, Dialog, Field, Input, Notice, Switch } from "../ui";
+import { Button, Dialog, Field, IconButton, Input, Notice, Switch } from "../ui";
 import { ApiError } from "@/lib/api";
-import {
-  familyApi,
-  type FamilyAgent,
-  type FamilyLink,
-  type UiText,
-  type VoiceCapabilities,
-} from "@/lib/family";
-import { VoiceStudio } from "./VoiceStudio";
+import { familyApi, type FamilyAgent, type FamilyLink, type UiText } from "@/lib/family";
 
 export function CreateAgent({
   link,
@@ -74,18 +68,14 @@ export function CreateAgent({
 
 export function AgentManager({
   agent,
-  caps,
   t,
-  zh,
   refresh,
 }: {
   agent: FamilyAgent;
-  caps: VoiceCapabilities | null;
   t: UiText;
-  zh: boolean;
   refresh: () => Promise<void>;
 }) {
-  const [panel, setPanel] = useState<"manage" | "remove-voice" | "remove-agent" | null>(null);
+  const [panel, setPanel] = useState<"manage" | "remove-agent" | null>(null);
   const [edit, setEdit] = useState<{ base: FamilyAgent; name: string } | null>(null);
   const [reviewed, setReviewed] = useState<FamilyAgent | null>(null);
   const name = edit?.name ?? agent.name;
@@ -117,24 +107,31 @@ export function AgentManager({
       setBusy(false);
     }
   }
-  const deleteVoice = panel === "remove-voice";
-  const personal = reviewed?.voice_kind === "personal";
-  const removableVoice = ["ready", "paused", "enrolling"].includes(agent.voice_status);
   return (
     <>
-      <VoiceStudio
-        agent={agent}
-        caps={caps}
-        t={t}
-        zh={zh}
-        refresh={refresh}
-        onManage={() => {
-          setEdit(null);
-          setReviewed(null);
-          setErr("");
-          setPanel("manage");
-        }}
-      />
+      <div className="flex items-start gap-3 rounded-xl bg-sunken p-5 sm:p-6">
+        <FamilyAvatar size={44} />
+        <div className="min-w-0 flex-1 pt-0.5">
+          <h3 className="break-words text-[20px] leading-snug font-semibold tracking-tight">{agent.name}</h3>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
+            {agent.enabled ? t("Available for text chat", "可进行文字聊天") : t("Companion is off", "助手已停用")}
+          </p>
+        </div>
+        <IconButton
+          label={t("Companion settings", "助手设置")}
+          aria-haspopup="dialog"
+          className="-mt-1 -mr-1"
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setEdit(null);
+            setReviewed(null);
+            setErr("");
+            setPanel("manage");
+          }}
+        >
+          <Ellipsis aria-hidden />
+        </IconButton>
+      </div>
       <Dialog
         open={panel === "manage"}
         dismissible={!busy}
@@ -172,18 +169,6 @@ export function AgentManager({
             onChange={(enabled) => void act(() => familyApi.updateAgent(agent, { enabled }), "manage")}
           />
           <div className="grid border-t border-line pt-3">
-            {removableVoice && (
-              <button
-                className="min-h-11 px-1 text-left text-sm text-muted hover:text-danger"
-                onClick={() => {
-                  setErr("");
-                  setReviewed(agent);
-                  setPanel("remove-voice");
-                }}
-              >
-                {t("Delete voice", "删除声音")}
-              </button>
-            )}
             <button
               className="min-h-11 px-1 text-left text-sm text-muted hover:text-danger"
               onClick={() => {
@@ -199,38 +184,18 @@ export function AgentManager({
         </div>
       </Dialog>
       <Dialog
-        open={panel === "remove-voice" || panel === "remove-agent"}
+        open={panel === "remove-agent"}
         onClose={() => setPanel("manage")}
         dismissible={!busy}
-        title={
-          deleteVoice ? t("Delete this voice?", "删除此声音？") : t("Delete this companion?", "删除此助手？")
-        }
+        title={t("Delete this companion?", "删除此助手？")}
       >
         <p className="mb-2 break-words font-semibold">{reviewed?.name}</p>
         <p>
-          {deleteVoice
-            ? personal
-              ? t(
-                  "Voice chats stop immediately. Text chat stays available.",
-                  "语音对话将立即停止，仍可进行文字聊天。",
-                )
-              : t(
-                  "This removes the sample from this companion. Text chat stays available.",
-                  "这个示例声音将从助手中移除，仍可进行文字聊天。",
-                )
-            : t(
-                "Active chats will end and Kiro will permanently remove this companion.",
-                "正在进行的对话会结束，Kiro 将永久移除此助手。",
-              )}
+          {t(
+            "Active chats will end and Kiro will permanently remove this companion.",
+            "正在进行的对话会结束，Kiro 将永久移除此助手。",
+          )}
         </p>
-        {personal && (
-          <p className="mt-2">
-            {t(
-              "Kiro will ask Inworld to delete its copy of your voice.",
-              "Kiro 会要求 Inworld 删除您的声音副本。",
-            )}
-          </p>
-        )}
         {err && (
           <Notice className="mt-3" tone="danger">
             {err}
@@ -244,14 +209,9 @@ export function AgentManager({
             variant="destructive"
             loading={busy}
             disabled={!reviewed}
-            onClick={() =>
-              reviewed &&
-              void act(() =>
-                deleteVoice ? familyApi.voiceAction(reviewed, "delete") : familyApi.deleteAgent(reviewed),
-              )
-            }
+            onClick={() => reviewed && void act(() => familyApi.deleteAgent(reviewed))}
           >
-            {deleteVoice ? t("Delete voice", "删除声音") : t("Delete companion", "删除助手")}
+            {t("Delete companion", "删除助手")}
           </Button>
         </div>
       </Dialog>

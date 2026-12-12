@@ -3,7 +3,7 @@ import { type Browser, chromium, expect, test } from "@playwright/test";
 import { ACCOUNTS, nurseReady, openAs, patientReady } from "./helpers";
 
 /**
- * The human call screen in every patient language, over a real LiveKit call with the caption worker running.
+ * The human call screen in every patient language with the selected audio transport.
  * Each person has a fake microphone playing a synthetic fixture (macOS / TTS voices; not real people).
  *  - Both people opt into captions for the call.
  *  - Different languages (Mandarin, Malay): the nurse's English is shown translated into the patient's language, the
@@ -91,6 +91,9 @@ for (const c of CASES) {
       expect(await p.getByTestId("captions").innerText()).not.toMatch(/\d+\s?%/);
       await p.getByTestId("end-call").click();
       await expect(nurse.page.getByTestId("staff-call-panel")).toHaveCount(0, { timeout: 20_000 });
+      await nurse.page.getByTestId("settings-menu").click();
+      await nurse.page.getByTestId("sign-out").click();
+      await expect(nurse.page).toHaveURL(/\/login/);
     } finally {
       const end = p.getByTestId("end-call");
       if (await end.count().catch(() => 0)) await end.click().catch(() => {});

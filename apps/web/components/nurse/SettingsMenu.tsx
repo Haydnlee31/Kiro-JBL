@@ -1,30 +1,25 @@
 "use client";
 // Account menu. Demo controls (scheduler, clock, Kiro memory, fault injection) appear only when the server has them enabled.
-import { BrainCircuit, Clock, FastForward, LogOut, Mic, Play, RotateCcw, Unplug } from "lucide-react";
+import { BrainCircuit, Clock, FastForward, LogOut, Play, RotateCcw, Settings2, Unplug } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Me } from "@kiro/contracts";
 import { api } from "@/lib/api";
 import { personName } from "@/lib/format";
-import { MyVoiceDialog } from "../MyVoiceDialog";
 import { Avatar, Menu, MenuItem, MenuLabel, MenuSeparator, useToast } from "../ui";
+import { ProviderDialog } from "./ProviderDialog";
 
 export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const { toast } = useToast();
-  const [demo, setDemo] = useState(false);
+  const demo = me.capabilities.includes("demo_controls");
+  const [manageProvider, setManageProvider] = useState(false);
   const [asrDown, setAsrDown] = useState(false);
   const [offset, setOffset] = useState(0);
-  const [voiceOpen, setVoiceOpen] = useState(false);
   useEffect(() => {
-    void api.demoEnabled().then((on) => {
-      setDemo(on);
-      if (!on) return;
-      void api.faults().then((f) => setAsrDown(!!f.asr)).catch(() => {});
-      void api
-        .status()
-        .then((s) => setOffset(s.clock?.mode === "offset" ? Number(s.clock.seconds ?? 0) : 0))
-        .catch(() => {});
-    });
-  }, []);
+    if (!demo) return;
+    void api.faults().then((faults) => setAsrDown(!!faults.asr)).catch(() => {});
+    void api.status().then((status) => setOffset(status.clock?.mode === "offset" ? Number(status.clock.seconds ?? 0) : 0))
+      .catch(() => {});
+  }, [demo]);
 
   async function run(label: string, fn: () => Promise<unknown>) {
     try {
@@ -57,6 +52,7 @@ export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void 
   const name = personName(me.display_name);
   return (
     <>
+    {manageProvider && <ProviderDialog onClose={() => setManageProvider(false)} />}
     <Menu
       align="end"
       label="Account"
@@ -72,10 +68,11 @@ export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void 
         <p className="text-sm font-medium text-ink">{name}</p>
         <p className="text-caption text-muted capitalize">{me.role}</p>
       </div>
-      <MenuSeparator />
-      <MenuItem icon={<Mic />} onSelect={() => setVoiceOpen(true)} data-testid="staff-my-voice">
-        My voice (translation)
-      </MenuItem>
+      {me.capabilities.includes("manage_ai_provider") && (
+        <MenuItem icon={<Settings2 />} onSelect={() => setManageProvider(true)}>
+          Clinic AI provider
+        </MenuItem>
+      )}
       {demo && (
         <>
           <MenuSeparator />
@@ -124,7 +121,6 @@ export function SettingsMenu({ me, onSignOut }: { me: Me; onSignOut: () => void 
         Sign out
       </MenuItem>
     </Menu>
-    <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} />
     </>
   );
 }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from conftest import mark_online
+from conftest import allow_captions, mark_online
 from sqlalchemy import select
 
 from kiro_api.ai import adapters
@@ -32,6 +32,7 @@ async def _live_call(login):
     conv = (await lin.get("/v1/conversations")).json()[0]
     call = (await lin.post(f"/v1/conversations/{conv['id']}/calls", {})).json()
     call = (await aisha.post(f"/v1/calls/{call['id']}/accept", {"expected_version": call["version"]})).json()
+    await allow_captions(call["id"], lin, aisha)
     return lin, aisha, conv, uuid.UUID(call["id"])
 
 

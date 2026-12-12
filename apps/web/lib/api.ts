@@ -21,6 +21,11 @@ import type {
   Insights,
   MediaToken,
   Me,
+  PracticePair,
+  PracticeStart,
+  SignInOptions,
+  ProviderOptions,
+  ProviderSelection,
   Message,
   MessagePage,
   OfferRespondResult,
@@ -53,44 +58,41 @@ export function setCsrfToken(t: string) {
   csrfToken = t;
 }
 
-export async function apiBlob(path: string, body?: unknown): Promise<Blob> {
-  const headers: Record<string, string> = {};
-  if (csrfToken) headers["x-kiro-csrf"] = csrfToken;
-  if (body !== undefined) headers["content-type"] = "application/json";
-  const res = await fetch(`${BASE}${path}`, {
-    method: "POST",
-    credentials: "include",
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    try {
-      const data = (await res.json()) as { error?: { message?: string } };
-      if (data?.error?.message) msg = data.error.message;
-    } catch {
-      /* ignore */
-    }
-    throw new ApiError(res.status, "blob_error", msg);
-  }
-  return res.blob();
+type SessionIssue = "expired" | "verify";
+const sessionListeners = new Set<(issue: SessionIssue) => void>();
+
+export function onSessionIssue(listener: (issue: SessionIssue) => void) {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+export function reportSessionIssue(issue: SessionIssue) {
+  sessionListeners.forEach((listener) => listener(issue));
+}
+
+export function apiBlob(path: string, body?: unknown) {
+  return request<Blob>("POST", path, body, { raw: true });
 }
 
 export const SESSION_CHANGE_KEY = "kiro.session-change";
 
-/** Other tabs share this HttpOnly cookie. Send a nonce, without an identity or credential. */
+export function notifyOtherTabs() {
+  try {
+    window.localStorage.setItem(SESSION_CHANGE_KEY, newId());
+  } catch {}
+}
+
 export async function sessionRequest<T>(path: string, body?: unknown): Promise<T> {
   const data = await request<T>("POST", path, body);
-  try {
-    window.localStorage.setItem(SESSION_CHANGE_KEY, crypto.randomUUID());
-  } catch { /* Private browsing can disable storage; useSession checks again on foreground. */ }
+  notifyOtherTabs();
   return data;
 }
 
 export async function request<T>(method: string, path: string, body?: unknown, opts: { raw?: boolean } = {}): Promise<T> {
+  const token = csrfToken;
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (method !== "GET") headers["x-kiro-csrf"] = csrfToken;
+  if (method !== "GET") headers["x-kiro-csrf"] = token;
   let res: Response;
   try {
     res = await fetch(BASE + path, {
@@ -104,6 +106,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
     throw new ApiError(0, "network", "Could not reach the clinic service. Check your connection and try again.");
   }
   if (!res.ok) {
+    if (res.status === 401 && token && token === csrfToken) reportSessionIssue("expired");
     let parsed: ApiErrorBody | null = null;
     try {
       parsed = (await res.json()) as ApiErrorBody;
@@ -112,6 +115,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
     }
     const e = parsed?.error;
     const { code, message, ...rest } = e ?? { code: `http_${res.status}`, message: "" };
+    if (res.status === 403 && code === "csrf_failed" && token && token === csrfToken) reportSessionIssue("verify");
     throw new ApiError(res.status, String(code), String(message || defaultMessage(res.status)), rest);
   }
   if (res.status === 204) return undefined as T;
@@ -135,11 +139,20 @@ export interface ClockInfo {
 
 export const api = {
   login: (email: string, password: string) => sessionRequest<Me>("/v1/auth/login", { email, password }),
+  signInOptions: () => request<SignInOptions>("GET", "/v1/auth/options"),
+  demoLogin: (email: string) => sessionRequest<Me>("/v1/auth/demo", { email }),
+  startPractice: (input: PracticeStart) => sessionRequest<Me>("/v1/auth/practice", input),
+  joinPractice: (code: string) => sessionRequest<Me>("/v1/auth/practice/join", { code }),
+  switchPractice: () => sessionRequest<Me>("/v1/auth/practice/switch", {}),
+  pairPractice: () => request<PracticePair>("POST", "/v1/auth/practice/pair", {}),
   logout: () => sessionRequest<{ ok: boolean }>("/v1/auth/logout"),
   me: () => request<Me>("GET", "/v1/me"),
   setPreferredLanguage: (preferred_language: string) =>
     request<Me>("PATCH", "/v1/me/preferences", { preferred_language }),
   status: () => request<ServiceStatus>("GET", "/v1/status"),
+  providerOptions: () => request<ProviderOptions>("GET", "/v1/settings/ai-provider"),
+  selectProvider: (provider: ProviderSelection["provider"]) =>
+    request<ProviderOptions>("PATCH", "/v1/settings/ai-provider", { provider }),
   ticket: () => request<{ ticket: string; url: string }>("POST", "/v1/events/ticket"),
 
   conversations: () => request<Conversation[]>("GET", "/v1/conversations"),
@@ -275,16 +288,6 @@ export const api = {
   /** Patient only: accept/decline an offer. Reuse the same idempotency key when retrying the same tap. */
   respondOffer: (offerId: string, response: "accept" | "decline", idempotencyKey: string) =>
     request<OfferRespondResult>("POST", `/v1/offers/${offerId}/respond`, { response, idempotency_key: idempotencyKey }),
-  /** 404 when demo controls are disabled on the server; used to decide whether to show the demo menu. */
-  demoEnabled: async (): Promise<boolean> => {
-    try {
-      await request<Record<string, boolean>>("GET", `/v1/demo/faults`);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-
   demoClock: (body: { mode: "real" | "offset" | "fixed"; seconds?: number | null; at?: string | null }) =>
     request<ClockInfo>("POST", `/v1/demo/clock`, body),
   faults: () => request<Record<string, boolean>>("GET", `/v1/demo/faults`),

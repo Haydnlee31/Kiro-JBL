@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from conftest import mark_online
+from conftest import allow_captions, mark_online
 from kiro_api import tasks
 from kiro_api.db import session_scope
 from kiro_api.domain import transcripts as T
@@ -38,6 +38,7 @@ async def _tan_world(login) -> dict:
     call = (await tan.post(f"/v1/conversations/{tconv['id']}/calls", {})).json()
     assert call["status"] == "ringing", call
     call = (await ben.post(f"/v1/calls/{call['id']}/accept", {"expected_version": call["version"]})).json()
+    await allow_captions(call["id"], tan, ben)
     seg = await T.open_segment(uuid.UUID(call["id"]), uuid.UUID(tan.me["id"]), "patient", None, "en", "test")
     await T.finalize_segment(seg, "I take Medicine B at night.")
     draft = (await ben.post(f"/v1/conversations/{tconv['id']}/drafts", {"question_message_id": msg["id"]})).json()

@@ -3,6 +3,11 @@ import type { components } from "./api";
 
 type C = components["schemas"];
 export type Me = C["Me"];
+export type SignInOptions = C["SignInOptions"];
+export type PracticeStart = C["PracticeStart"];
+export type PracticePair = C["PracticePair"];
+export type ProviderOptions = C["ProviderOptions"];
+export type ProviderSelection = C["ProviderSelection"];
 export type ServiceStatus = C["ServiceStatus"];
 export type LanguageCapability = C["LanguageCapability"];
 export type Conversation = C["ConversationOut"];

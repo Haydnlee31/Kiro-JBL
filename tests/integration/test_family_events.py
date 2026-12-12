@@ -126,12 +126,12 @@ async def test_family_wakeups_do_not_replay_clinic_or_cross_families(login):
 async def test_expiring_family_text_removes_replay_copy_but_preserves_staff_alert(login):
     from datetime import timedelta
 
+    from family_helpers import caregiver, link_pair, ok
     from kiro_api.core import now
     from kiro_api.models import CompanionAlert, CompanionSession, CompanionTurn, Event, FamilySessionShare
     from kiro_api.retention import purge
     from sqlalchemy import select
     from test_family_sharing import enter, grants
-    from test_family_voice import caregiver, link_pair, ok
 
     patient = await login("lin")
     async with caregiver("Mei") as mei:
@@ -180,58 +180,3 @@ async def test_expiring_family_text_removes_replay_copy_but_preserves_staff_aler
                 is None
             )
             assert await db.get(CompanionAlert, alert.id) is not None
-
-
-@pytest.mark.parametrize("remove", ["unlink", "delete_agent"])
-async def test_hidden_clone_deletion_status_is_owner_scoped_and_refreshed(login, remove):
-    from kiro_api.domain.family_voice import reconcile_voice_deletions
-    from test_family_voice import caregiver, latest, link_pair, ok
-
-    patient = await login("lin")
-    async with caregiver("Mei") as mei, caregiver("Jun") as jun:
-        link, agent = await link_pair(patient, mei)
-        agent_url = f"/v1/family/agents/{agent['id']}"
-        assert (
-            await mei.post(
-                agent_url + "/voice/enroll",
-                {
-                    "consent": True,
-                    "use_fixture": True,
-                    "language": "en",
-                    "expected_version": agent["version"],
-                },
-            )
-        ).status_code == 204
-        assert ok(await mei.get("/v1/family"))["pending_voice_deletions"] == 0
-        if remove == "unlink":
-            ok(
-                await patient.post(
-                    f"/v1/family/links/{link['id']}/revoke", {"expected_version": link["version"]}
-                )
-            )
-        else:
-            current = await latest(mei, agent["id"])
-            assert (
-                await mei.http.request(
-                    "DELETE",
-                    agent_url,
-                    headers={"x-kiro-csrf": mei.me["csrf_token"]},
-                    json={"expected_version": current["version"]},
-                )
-            ).status_code == 204
-        mine = ok(await mei.get("/v1/family"))
-        assert mine["pending_voice_deletions"] == 1 and mine["agents"] == []
-        assert ok(await jun.get("/v1/family"))["pending_voice_deletions"] == 0
-        assert ok(await patient.get("/v1/family"))["pending_voice_deletions"] == 0
-        # Subscribe after the link/agent disappeared. The cleanup commit must wake its original owner.
-        owner_id = uuid.UUID(mei.me["id"])
-        signal = asyncio.Event()
-        await family_events.hub.start()
-        family_events.hub.listeners[owner_id].add(signal)
-        try:
-            await reconcile_voice_deletions()
-            await asyncio.wait_for(signal.wait(), 2)
-        finally:
-            family_events.hub.listeners.pop(owner_id)
-            await family_events.hub.stop()
-        assert ok(await mei.get("/v1/family"))["pending_voice_deletions"] == 0

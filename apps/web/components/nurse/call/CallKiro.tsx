@@ -15,6 +15,7 @@ import s from "./CallPanels.module.css";
 
 export function CallKiro({
   callId,
+  canSchedule,
   callStartedAt,
   patientName,
   checks,
@@ -29,6 +30,7 @@ export function CallKiro({
   onClose,
 }: {
   callId: string;
+  canSchedule: boolean;
   /** When this call began: anything Kiro produced before it belongs to an earlier conversation and is labelled so. */
   callStartedAt: string;
   patientName: string;
@@ -66,7 +68,7 @@ export function CallKiro({
         </button>
       </header>
       <div className={s.scroll}>
-        {quiet && <Idle patientName={patientName} />}
+        {quiet && <Idle patientName={patientName} canSchedule={canSchedule} />}
         {checks.length > 0 && (
           <section className={s.section} aria-labelledby="kiro-checks">
             <h3 id="kiro-checks" className={s.label}>
@@ -108,7 +110,7 @@ export function CallKiro({
 const hasSummary = (i: Insights | null) => !!i && i.status !== "empty" && (!!i.summary || i.key_points.length > 0);
 
 /** Before Kiro has anything to show: say what will appear here, so the empty panel reads as "listening", not broken. */
-function Idle({ patientName }: { patientName: string }) {
+function Idle({ patientName, canSchedule }: { patientName: string; canSchedule: boolean }) {
   return (
     <div className={s.idle} data-testid="call-summary-empty">
       <KiroAvatar size={64} state="listening" />
@@ -120,10 +122,12 @@ function Idle({ patientName }: { patientName: string }) {
           <TriangleAlert aria-hidden size={15} data-tone="warn" />
           Lines to check with {patientName}, if a number or a yes / no may not match the translation
         </li>
-        <li>
-          <CalendarPlus aria-hidden size={15} />
-          Appointment requests, ready to send in one tap
-        </li>
+        {canSchedule && (
+          <li>
+            <CalendarPlus aria-hidden size={15} />
+            Appointment requests for the Kiro calendar
+          </li>
+        )}
         <li>
           <ScrollText aria-hidden size={15} />A running summary of the call
         </li>
@@ -309,7 +313,7 @@ function OfferCard({
             <span className={s.sheen}>{who} accepted · booking</span>
           ) : (
             <>
-              <Check aria-hidden size={15} strokeWidth={2.6} /> Booked · reminders are on
+              <Check aria-hidden size={15} strokeWidth={2.6} /> {sug.tool === "cancel" ? "Cancelled in Kiro" : "Booked in Kiro"}
             </>
           )}
         </p>

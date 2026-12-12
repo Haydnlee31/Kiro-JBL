@@ -1,9 +1,7 @@
 """Kiro insights: staff-only rolling working notes for a conversation.
 
 Internal notes for the care team; never sent to the patient and never presented as clinical assessment.
-- Live mode uses Gemini 4 Neon (`gemini-4-neon`) strict JSON for rolling summaries, key points, follow-ups, and
-  concerns, paired with Gemini Decisions API (`gemini-decision-1`) calibrated risk/urgency triage on the latest
-  patient utterance.
+- Live mode pairs the latest patient turn's triage signal with a structured summary.
 - Mock mode (and provider outage fallback) uses deterministic extraction.
 """
 
@@ -110,13 +108,12 @@ INSIGHTS_SCHEMA = {
 }
 
 
-class GeminiInsights:
+class LiveInsights:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.name = f"gemini:{settings.gemini_orchestrator_model}"
+        self.name = settings.model_label("orchestrator")
 
     async def generate(self, ctx: dict) -> InsightsResult:
-        # Run calibrated Decisions API triage on the latest patient turn (0 output tokens) to highlight urgent concerns.
         turns = ctx.get("turns", [])
         patient_turns = [t for t in turns if t.get("role") == "patient"]
         enriched_ctx = dict(ctx)
@@ -133,18 +130,20 @@ class GeminiInsights:
 
         data = await _structured(
             self.settings,
-            self.settings.gemini_orchestrator_model,
+            self.settings.ai_model("orchestrator"),
             INSIGHTS_PROMPT,
             enriched_ctx,
             INSIGHTS_SCHEMA,
             "staff_insights",
             thinking_level=self.settings.gemini_orchestrator_thinking_level,
         )
-        clean = lambda xs, n: [_short(str(x), 220) for x in xs if str(x).strip()][:n]
+        def clean(items, limit):
+            return [_short(str(item), 220) for item in items if str(item).strip()][:limit]
+
         concerns = clean(data["concerns"], MAX_CONCERNS)
         if triage and triage.risk_level == "urgent" and patient_turns and not concerns:
             concerns = [f"[Urgent triage] Patient said: \"{_short(_en(patient_turns[-1]), 90)}\""]
-        gen = f"{self.name}+{self.settings.gemini_decision_model}" if triage else self.name
+        gen = f"{self.name}+{self.settings.ai_model('decision')}" if triage else self.name
         return InsightsResult(
             _short(data["summary"], 600),
             clean(data["key_points"], MAX_KEY_POINTS),
@@ -158,7 +157,7 @@ async def generate_insights(ctx: dict, settings: Settings | None = None) -> Insi
     s = settings or get_settings()
     if s.live_ai_configured:
         try:
-            return await GeminiInsights(s).generate(ctx)
+            return await LiveInsights(s).generate(ctx)
         except (AIUnavailable, TimeoutError, KeyError, TypeError) as e:
             log.warning("insights model unavailable (%s); using deterministic notes", type(e).__name__)
     return await MockInsights().generate(ctx)

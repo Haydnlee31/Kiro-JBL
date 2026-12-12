@@ -1,7 +1,7 @@
 """Kiro worker: reminder scheduler + outbox dispatcher + companion nudges + retention.
 
 Run: uv run python -m kiro_worker
-Real-time call assist and Companion voice run over FastAPI WebSockets (`kiro_api.rtc`) alongside Firebase WebRTC.
+Real-time call assist and Companion voice run over FastAPI WebSockets (`kiro_api.rtc`).
 Multiple worker instances are safe: outbox/reminder rows are claimed with FOR UPDATE SKIP LOCKED.
 """
 
@@ -18,13 +18,14 @@ from sqlalchemy import select
 
 from kiro_api.config import get_settings
 from kiro_api.core import set_state
-from kiro_api.db import session_scope
+from kiro_api.db import reset_engine, session_scope, validate_database
 from kiro_api.domain.delivery import dispatch_pending
 from kiro_api.domain.reminders import tick
 from kiro_api.domain.scheduling import reconcile
 from kiro_api.models import ActionProposal
+from kiro_api.privacy import configure_logging
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+configure_logging(get_settings().app_env == "development")
 log = logging.getLogger("kiro.worker")
 INSTANCE = f"{socket.gethostname()}-{datetime.now(UTC).strftime('%H%M%S')}"
 
@@ -36,7 +37,8 @@ async def retention_loop() -> None:
         try:
             n = await purge()
             if n:
-                log.info("retention purged %d transcript segments", n)
+                unit = "practice workspaces" if get_settings().app_env == "practice" else "segments and turns"
+                log.info("retention purged %d %s", n, unit)
         except Exception:
             log.exception("retention error")
         await asyncio.sleep(3600)
@@ -45,11 +47,9 @@ async def retention_loop() -> None:
 async def companion_loop() -> None:
     """In-app nudges (never calls), trend alerts, idle-session cleanup."""
     from kiro_api.domain.companion import companion_tick
-    from kiro_api.domain.family_voice import reconcile_voice_deletions
 
     while True:
         try:
-            await reconcile_voice_deletions()
             r = await companion_tick()
             if any(r.values()):
                 log.info("companion tick nudges=%d trend_alerts=%d expired=%d", r["nudges"], r["trend_alerts"], r["expired"])
@@ -71,8 +71,11 @@ async def scheduler_loop() -> None:
                 await set_state(db, "worker_heartbeat", {
                     "at": datetime.now(UTC).isoformat(),
                     "instance": INSTANCE,
+                    "environment": get_settings().app_env,
                     "ai_mode": get_settings().ai_mode,
-                    "orchestrator": get_settings().gemini_orchestrator_model,
+                    "default_provider": get_settings().ai_provider,
+                    "scheduling": get_settings().effective_scheduling,
+                    "orchestrator": get_settings().ai_model("orchestrator"),
                 })
         except Exception:
             log.exception("scheduler loop error")
@@ -81,11 +84,14 @@ async def scheduler_loop() -> None:
 
 async def main() -> None:
     s = get_settings()
+    s.validate_runtime()
+    async with session_scope() as db:
+        await validate_database(db)
     log.info(
         "kiro worker starting instance=%s ai_mode=%s orchestrator=%s",
         INSTANCE,
         s.ai_mode,
-        s.gemini_orchestrator_model,
+        s.model_label("orchestrator"),
     )
     tasks = [
         asyncio.create_task(scheduler_loop()),
@@ -98,8 +104,10 @@ async def main() -> None:
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
     log.info("shutting down")
-    for t in tasks:
-        t.cancel()
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await reset_engine()
 
 
 if __name__ == "__main__":

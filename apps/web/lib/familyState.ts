@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "./api";
+import { api, reportSessionIssue } from "./api";
 import { familyApi, type FamilyHome } from "./family";
 
 /** Content is always read through the API. The account socket carries no record identifiers or text. */
@@ -8,7 +8,6 @@ export function useFamilyHome(enabled: boolean) {
   const [home, setHome] = useState<FamilyHome | null>(null);
   const [error, setError] = useState("");
   const [offline, setOffline] = useState(false);
-  const [expired, setExpired] = useState(false);
   const [revision, setRevision] = useState(0);
   const [poll, setPoll] = useState(0);
   const sequence = useRef(0);
@@ -22,12 +21,10 @@ export function useFamilyHome(enabled: boolean) {
       if (seq === sequence.current && mounted.current) {
         setHome(value);
         setError("");
-        setExpired(false);
       }
     } catch (e) {
       if (seq === sequence.current && mounted.current) {
         setHome(null);
-        setExpired(e instanceof ApiError && e.status === 401);
         setError(e instanceof Error ? e.message : "Unable to load family sharing.");
       }
     }
@@ -82,6 +79,7 @@ export function useFamilyHome(enabled: boolean) {
           if (stopped || attempt !== generation) return;
           if (event.code === 4001) {
             clearVisible("Checking your sign-in…");
+            reportSessionIssue("verify");
             void refresh();
           }
           planRetry();
@@ -127,5 +125,5 @@ export function useFamilyHome(enabled: boolean) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [enabled, refresh]);
-  return { home, error, offline, expired, revision, poll, refresh };
+  return { home, error, offline, revision, poll, refresh };
 }

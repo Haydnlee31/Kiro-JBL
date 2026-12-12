@@ -24,7 +24,7 @@ def guess_language(text: str, fallback: str) -> str:
     if han and han >= latin / 3:
         return "yue" if fallback == "yue" else "zh"
     if latin and not han:
-        return "en"
+        return "ms" if fallback == "ms" else "en"
     return fallback
 
 
@@ -47,20 +47,25 @@ async def send_human_message(db: AsyncSession, actor: Actor, conv: Conversation,
     await db.refresh(m)
     await append_event(db, conv.id, "message.created", {"message": (await message_out(db, m)).model_dump(mode="json")})
     await audit(db, actor.id, "message.send", "message", m.id)
-    # Translate for the other party (patient language <-> staff English).
-    target = "en" if lang != "en" else text_language(patient.preferred_language)
-    if target != lang and target in ("en", "zh", "ms", "yue"):
-        spawn(translate_message(m.id, lang, target))
-    from .watch import observe  # Amendment B: staff-only insights + appointment suggestions (background)
-
-    observe(conv.id, source="chat", ref_id=m.id, role=actor.role, text=m.text, language=lang,
-            english=m.text if lang == "en" else None)
     return m, False
+
+
+def after_message_commit(message: ChatMessage, patient_language: str) -> None:
+    from .watch import observe
+
+    language = message.language
+    target = "en" if language != "en" else text_language(patient_language)
+    if target != language and target in ("en", "zh", "ms", "yue"):
+        spawn(translate_message(message.id, language, target))
+    observe(message.conversation_id, source="chat", ref_id=message.id, role=message.sender_role,
+            text=message.text, language=language, english=message.text if language == "en" else None)
 
 
 async def translate_message(message_id: uuid.UUID, source: str, target: str) -> None:
     async with session_scope() as db:
         m = await db.get(ChatMessage, message_id)
+        if m is None:
+            return
         text = m.text
     ai = text_ai()
     try:
@@ -73,6 +78,8 @@ async def translate_message(message_id: uuid.UUID, source: str, target: str) -> 
         _ = e
     async with session_scope() as db:
         m = await db.get(ChatMessage, message_id)
+        if m is None:
+            return
         t = (await db.execute(select(Translation).where(
             Translation.source_kind == "message", Translation.source_id == message_id,
             Translation.target_language == target).with_for_update())).scalar_one_or_none()

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { FamilyLink, FamilyAgent } from "../lib/family";
+import type { FamilyLink } from "../lib/family";
 import { ACCOUNTS } from "./helpers";
 
 import { signIn, requestLink, confirmLink } from "./family-fixtures";
@@ -33,19 +33,7 @@ test("caregiver home switches patients and clears a delayed shared-care response
       })
     ).json()) as FamilyLink;
     links[0] = visitAccess;
-    const agent: FamilyAgent = await (
-      await owner("POST", `family/links/${first.id}/agents`, { name: "Garden voice" })
-    ).json();
-    const path = `family/agents/${agent.id}/voice`;
-    const caps = await (await owner("GET", "family/voice-capabilities")).json();
-    const canUseSample = caps.mode === "fixture";
-    if (canUseSample) {
-      await owner("POST", path + "/enroll", {
-        consent: true,
-        use_fixture: true,
-        expected_version: agent.version,
-      });
-    }
+    await owner("POST", `family/links/${first.id}/agents`, { name: "Garden companion" });
     const switchTo = (name: string) =>
       page
         .getByRole("navigation")
@@ -54,23 +42,8 @@ test("caregiver home switches patients and clears a delayed shared-care response
     await switchTo(first.patient_name);
     await expect(page.getByRole("heading", { level: 1, name: first.patient_name })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Upcoming appointments" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Garden voice" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Delete voice", exact: true })).toHaveCount(0);
-    if (canUseSample) {
-      const voice = page.getByRole("switch", { name: /Enable sample voice/ });
-      await expect(voice).toBeDisabled();
-      await page.getByRole("button", { name: "Listen to preview" }).click();
-      await expect(voice).toBeEnabled({ timeout: 20_000 });
-      await voice.click();
-      await expect(voice).toBeChecked();
-      await voice.click();
-      await expect(voice).not.toBeChecked();
-      await page.reload();
-      await expect(page.getByRole("heading", { level: 1, name: first.patient_name })).toBeVisible();
-      await expect(voice).toBeEnabled();
-      await voice.click();
-      await expect(voice).toBeChecked();
-    }
+    await expect(page.getByRole("heading", { name: "Garden companion" })).toBeVisible();
+    await expect(page.getByText("Available for text chat")).toBeVisible();
 
     // Prepare an old, once-authorized response and release it only after a patient switch.
     await switchTo(second.patient_name);
@@ -96,12 +69,12 @@ test("caregiver home switches patients and clears a delayed shared-care response
     deliver();
     await expect(page.getByText(/hasn’t shared care information/)).toBeVisible();
     await expect(page.getByRole("heading", { name: "Upcoming appointments" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Garden voice" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Garden companion" })).toHaveCount(0);
 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.getByRole("button", { name: "Choose a family member" }).click();
     await page.getByRole("menuitem", { name: first.patient_name }).click();
-    await expect(page.getByRole("heading", { name: "Garden voice" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Garden companion" })).toBeVisible();
     const access = page.getByRole("button", { name: "View access" });
     await access.click();
     const matrix = page.getByRole("dialog");

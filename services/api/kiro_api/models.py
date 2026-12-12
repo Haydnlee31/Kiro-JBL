@@ -86,15 +86,29 @@ class User(Base):
     patient_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("patients.id"), unique=True)
     ui_language: Mapped[str] = mapped_column(String(16), default="en")
     last_seen_at: Mapped[datetime | None] = mapped_column()
+    disabled_at: Mapped[datetime | None] = mapped_column()
+    caregiver_verified_at: Mapped[datetime | None] = mapped_column()
     # Which interpreter voice speaks this person's words to the other side of a call ('female' | 'male' | None).
     voice_gender: Mapped[str | None] = mapped_column(String(8))
-    # Optional Gemini Voice Replication ID (`voice_...`) cloned by this user with spoken consent for live translation.
-    replicated_voice_id: Mapped[str | None] = mapped_column(String(200))
     __table_args__ = (
         CheckConstraint("role in ('patient','nurse','doctor','caregiver')", name="ck_user_role"),
         CheckConstraint("role = 'caregiver' or org_id is not null", name="ck_user_org"),
         CheckConstraint("voice_gender in ('female','male')", name="ck_user_voice_gender"),
         CheckConstraint("(role = 'patient') = (patient_id is not null)", name="ck_user_patient_link"),
+    )
+
+
+class PracticeWorkspace(Base):
+    __tablename__ = "practice_workspaces"
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    patient_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True)
+    staff_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+    code_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    code_expires_at: Mapped[datetime | None] = mapped_column()
+    code_role: Mapped[str | None] = mapped_column(String(16))
+    __table_args__ = (
+        CheckConstraint("code_role in ('patient','nurse')", name="ck_practice_code_role"),
     )
 
 
@@ -133,14 +147,6 @@ class FamilyAgent(Base):
     caregiver_id: Mapped[uuid.UUID] = mapped_column()
     name: Mapped[str] = mapped_column(String(80))
     enabled: Mapped[bool] = mapped_column(default=True)
-    patient_voice_consent: Mapped[bool] = mapped_column(default=False)
-    voice_status: Mapped[str] = mapped_column(String(12), default="none")
-    provider_voice_id: Mapped[str | None] = mapped_column(String(300))
-    enrollment_key: Mapped[str | None] = mapped_column(String(100))
-    voice_consented_at: Mapped[datetime | None] = mapped_column()
-    voice_previewed_at: Mapped[datetime | None] = mapped_column()
-    voice_previously_enabled: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
-    voice_version: Mapped[int] = mapped_column(default=1)
     deleted_at: Mapped[datetime | None] = mapped_column()
     version: Mapped[int] = mapped_column(default=1)
     __table_args__ = (
@@ -151,20 +157,7 @@ class FamilyAgent(Base):
         ),
         UniqueConstraint("id", "link_id", "caregiver_id", name="uq_family_agent_binding"),
         Index("uq_family_current_agent", "link_id", unique=True, postgresql_where=text("deleted_at is null")),
-        CheckConstraint("voice_status in ('none','enrolling','ready','paused','deleting','deleted')", name="ck_family_voice_status"),
     )
-
-
-class FamilyVoiceDeletion(Base):
-    __tablename__ = "family_voice_deletions"
-    id: Mapped[uuid.UUID] = pk()
-    agent_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("family_agents.id"))
-    provider_voice_id: Mapped[str | None] = mapped_column(String(300))
-    enrollment_key: Mapped[str] = mapped_column(String(100), unique=True)
-    status: Mapped[str] = mapped_column(String(8), default="pending")
-    attempts: Mapped[int] = mapped_column(default=0)
-    next_attempt_at: Mapped[datetime] = mapped_column(default=_utcnow)
-    __table_args__ = (CheckConstraint("status in ('pending','done')", name="ck_family_deletion_status"),)
 
 
 class StaffAssignment(Base):
@@ -631,7 +624,6 @@ class CompanionSession(Base):
     family_agent_id: Mapped[uuid.UUID | None] = mapped_column()
     caregiver_id: Mapped[uuid.UUID | None] = mapped_column()
     family_grants: Mapped[dict] = mapped_column(J, default=dict, server_default=text("'{}'"))
-    family_voice_version: Mapped[int | None] = mapped_column()
     mode: Mapped[str] = mapped_column(String(8))  # voice | text
     status: Mapped[str] = mapped_column(String(8), default="active")  # active | ended
     room_name: Mapped[str] = mapped_column(String(100), unique=True)
@@ -658,9 +650,9 @@ class CompanionSession(Base):
             name="fk_family_session_agent",
         ),
         CheckConstraint(
-            "(family_link_id is null and family_agent_id is null and caregiver_id is null "
-            "and family_voice_version is null) or "
-            "(family_link_id is not null and family_agent_id is not null and caregiver_id is not null)",
+            "(family_link_id is null and family_agent_id is null and caregiver_id is null) or "
+            "(family_link_id is not null and family_agent_id is not null and caregiver_id is not null "
+            "and (status = 'ended' or mode = 'text'))",
             name="ck_family_session_binding",
         ),
         CheckConstraint("mode in ('voice','text')", name="ck_companion_mode"),

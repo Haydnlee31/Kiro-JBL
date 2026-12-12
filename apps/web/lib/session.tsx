@@ -1,9 +1,9 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { type ComponentType, useCallback, useEffect, useRef, useState } from "react";
 import type { Me } from "@kiro/contracts";
-import { api, ApiError, SESSION_CHANGE_KEY, setCsrfToken } from "./api";
-import { useToast } from "@/components/ui";
+import { api, ApiError, notifyOtherTabs, onSessionIssue, SESSION_CHANGE_KEY, setCsrfToken } from "./api";
+import { Notice, Spinner, useToast } from "@/components/ui";
 
 export const isStaffRole = (role: string) => role === "nurse" || role === "doctor";
 
@@ -13,77 +13,138 @@ export function homeForRole(role: Me["role"]) {
   return role === "patient" ? "/patient" : "/login";
 }
 
-/** Shared devices may suspend background tabs. Verify the cookie again when the user comes back. */
-export function useBrowserAccount(me: Me | null, enabled: boolean, keepLocation = false) {
+function browserMarker() {
+  try { return window.localStorage.getItem(SESSION_CHANGE_KEY); }
+  catch { return null; }
+}
+
+function sameAccount(current: Me, previous: Me | null) {
+  return current.id === previous?.id && current.csrf_token === previous.csrf_token &&
+    current.role === previous.role && current.patient_id === previous.patient_id &&
+    current.capabilities.length === previous.capabilities.length &&
+    current.capabilities.every((capability) => previous.capabilities.includes(capability));
+}
+
+export function useBrowserAccount(me: Me | null, enabled: boolean, keepLocation = false, clear?: (account: null) => void) {
+  const leaving = useRef(false);
+  const leave = useCallback((path = "/") => {
+    if (leaving.current) return;
+    leaving.current = true;
+    document.documentElement.hidden = true;
+    setCsrfToken("");
+    clear?.(null);
+    if (keepLocation) window.location.reload();
+    else window.location.replace(path);
+  }, [clear, keepLocation]);
+
   useEffect(() => {
     if (!enabled) return;
     let active = true;
     let checking = false;
-    const changed = (path = "/") => {
-      if (keepLocation) window.location.reload();
-      else window.location.replace(path);
-    };
+    let verifyingIssue = false;
+    let suspended = false;
+    const marker = browserMarker();
+    const deadline = me?.session_expires_at ?? me?.practice_expires_at;
+    const expires = deadline && !keepLocation ? Date.parse(deadline) : NaN;
+    let expiryTimer: number | undefined;
+    function checkExpiry() {
+      if (!Number.isFinite(expires)) return;
+      const remaining = expires - Date.now();
+      if (remaining <= 0) leave("/login");
+      else expiryTimer = window.setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
+    }
+    checkExpiry();
     function replaced(event: StorageEvent) {
-      if (event.key === SESSION_CHANGE_KEY) changed();
+      if (event.key === SESSION_CHANGE_KEY && event.newValue !== marker) leave();
     }
-    function browserMarker() {
-      try { return window.localStorage.getItem(SESSION_CHANGE_KEY); }
-      catch { return null; }
-    }
-    let marker = browserMarker();
     function checkMarker() {
-      if (document.hidden) return;
-      const newest = browserMarker();
-      if (newest !== null && newest !== marker) {
-        marker = newest;
-        changed();
-      }
+      if (browserMarker() !== marker) leave();
+      else if (expires <= Date.now()) leave("/login");
     }
-    async function foreground() {
-      if (document.hidden || checking) return;
+    async function verify(lock = false) {
+      if (leaving.current || verifyingIssue || (checking && !lock)) return;
       checking = true;
+      if (lock) {
+        verifyingIssue = true;
+        document.documentElement.hidden = true;
+      }
       try {
         const current = await api.me();
-        if (active && (current.id !== me?.id || current.csrf_token !== me?.csrf_token)) changed();
+        if (active && !sameAccount(current, me)) leave();
       } catch (error) {
-        if (active && me && error instanceof ApiError && error.status === 401) changed("/login");
+        if (active && me && (lock || (error instanceof ApiError && error.status === 401))) leave("/login");
       } finally {
         checking = false;
+        if (lock) {
+          verifyingIssue = false;
+          if (active && !suspended && !leaving.current) document.documentElement.hidden = false;
+        }
       }
     }
-    function restored(event: PageTransitionEvent) {
-      if (event.persisted) window.location.reload();
+    function foreground() {
+      if (document.hidden) return;
+      checkMarker();
+      void verify();
     }
+    function hide(event: PageTransitionEvent) {
+      if (!event.persisted) return;
+      suspended = true;
+      document.documentElement.hidden = true;
+    }
+    function restored(event: PageTransitionEvent) {
+      if (event.persisted) leave();
+    }
+    const unsubscribe = onSessionIssue((issue) => {
+      if (!me || leaving.current) return;
+      if (browserMarker() !== marker) return leave();
+      if (issue === "verify") return void verify(true);
+      notifyOtherTabs();
+      leave("/login");
+    });
     window.addEventListener("storage", replaced);
+    window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", restored);
     window.addEventListener("focus", foreground);
+    window.addEventListener("online", foreground);
     document.addEventListener("visibilitychange", foreground);
-    // Some WebKit windows share storage and cookies but omit the storage/focus event.
-    // Checking the local nonce costs no network traffic while the account stays the same.
     const interval = window.setInterval(checkMarker, 2000);
+    const heartbeat = me ? window.setInterval(() => void verify(), 30_000) : undefined;
     return () => {
       active = false;
+      unsubscribe();
+      window.clearTimeout(expiryTimer);
       window.clearInterval(interval);
+      window.clearInterval(heartbeat);
       window.removeEventListener("storage", replaced);
+      window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", restored);
       window.removeEventListener("focus", foreground);
+      window.removeEventListener("online", foreground);
       document.removeEventListener("visibilitychange", foreground);
     };
-  }, [me, enabled, keepLocation]);
+  }, [me, enabled, keepLocation, leave]);
+  return leave;
 }
 
-/** Loads the authenticated identity. The server decides the role; we only route to the matching screen. */
-export function useSession(area: "patient" | "staff" | "caregiver") {
+export type SessionProps = { me: Me; signOut: (zh?: boolean) => Promise<void>; leave: (path: string) => void };
+
+export function SessionGate({ area, workspace: Workspace }: {
+  area: "patient" | "staff" | "caregiver";
+  workspace: ComponentType<SessionProps>;
+}) {
   const router = useRouter();
   const { toast } = useToast();
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const leave = useBrowserAccount(me, Boolean(me), false, setMe);
   useEffect(() => {
     let alive = true;
+    const marker = browserMarker();
     api
       .me()
       .then((m) => {
         if (!alive) return;
+        if (browserMarker() !== marker) return leave();
         setCsrfToken(m.csrf_token);
         const home = homeForRole(m.role);
         if (home !== (area === "staff" ? "/nurse" : "/" + area)) return router.replace(home);
@@ -97,9 +158,7 @@ export function useSession(area: "patient" | "staff" | "caregiver") {
     return () => {
       alive = false;
     };
-  }, [area, router]);
-
-  useBrowserAccount(me, Boolean(me));
+  }, [area, router, leave]);
 
   const signOut = async (zh = false) => {
     try {
@@ -111,8 +170,9 @@ export function useSession(area: "patient" | "staff" | "caregiver") {
         return;
       }
     }
-    setCsrfToken("");
-    window.location.replace("/login");
+    leave("/login");
   };
-  return { me, error, signOut };
+  if (error) return <main className="mx-auto max-w-md p-6"><Notice tone="danger">{error}</Notice></main>;
+  if (!me) return <main className="grid min-h-dvh place-items-center"><Spinner label="Loading your workspace" /></main>;
+  return <Workspace me={me} signOut={signOut} leave={leave} />;
 }

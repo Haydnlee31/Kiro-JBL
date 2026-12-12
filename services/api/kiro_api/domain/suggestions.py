@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -23,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import schemas as S
 from ..ai.intents import DAY_NAMES, Intent, Preference, extract_intent
-from ..auth import Actor
+from ..auth import Actor, authorized_conversation
 from ..config import get_settings
 from ..core import append_event, audit, canonical_hash, conflict, invalid, not_found, now
 from ..db import session_scope
@@ -36,12 +37,12 @@ from ..models import (
     Approval,
     ChatMessage,
     Conversation,
-    Patient,
     ReminderSchedule,
     Suggestion,
     User,
 )
 from ..serial import action_out, message_out, offer_out, person
+from .scheduling import appointments_for, calendar_patient, execute_local, require_scheduling, slot_details
 
 log = logging.getLogger("kiro.suggestions")
 _locks: dict[uuid.UUID, asyncio.Lock] = {}
@@ -58,7 +59,7 @@ def _pref(sg: Suggestion) -> Preference:
 
 
 async def suggestion_out(db: AsyncSession, sg: Suggestion, alternatives: bool = True) -> S.SuggestionOut:
-    appt = await db.get(Appointment, sg.appointment_id) if sg.appointment_id else None
+    appt = await db.scalar(appointments_for(sg.patient_id).where(Appointment.id == sg.appointment_id)) if sg.appointment_id else None
     alts: list[S.SlotOut] = []
     if alternatives and sg.status == "pending" and sg.tool != "cancel":
         conv = await db.get(Conversation, sg.conversation_id)
@@ -126,11 +127,13 @@ async def candidate_slots(db: AsyncSession, org_id: uuid.UUID, tz: str, pref: Pr
                           n: int = 1) -> tuple[list[AppointmentSlot], bool]:
     """Earliest free slots matching the preferred window (same org, ≥1 h ahead, within the horizon).
     Returns (slots, matched). If nothing matches, the earliest free slots overall with matched=False."""
+    if get_settings().effective_scheduling == "disabled":
+        return [], False
     horizon = t + timedelta(days=get_settings().suggestion_horizon_days)
     if pref.date_to:
         horizon = max(horizon, datetime.combine(pref.date_to + timedelta(days=1), time(0), tzinfo=ZoneInfo(tz)))
     rows = (await db.execute(select(AppointmentSlot).where(
-        AppointmentSlot.org_id == org_id, AppointmentSlot.reserved_by.is_(None),
+        AppointmentSlot.org_id == org_id, AppointmentSlot.reserved_by.is_(None), AppointmentSlot.ends_at > AppointmentSlot.starts_at,
         AppointmentSlot.starts_at > t + timedelta(hours=1), AppointmentSlot.starts_at < horizon)
         .order_by(AppointmentSlot.starts_at, AppointmentSlot.id))).scalars().all()
     rows = [r for r in rows if r.id not in exclude and (avoid_start is None or r.starts_at != avoid_start)]
@@ -169,18 +172,20 @@ async def _detect(conversation_id: uuid.UUID, trigger: dict) -> Suggestion | Non
     from .watch import recent_turns
 
     s = get_settings()
+    if s.effective_scheduling == "disabled":
+        return None
     async with session_scope() as db:
         conv = await db.get(Conversation, conversation_id)
         if conv is None:
             return None
-        patient = await db.get(Patient, conv.patient_id)
+        patient = await calendar_patient(db, conv, conv.patient_id)
         t = await now(db)
         tz = patient.timezone
         turns = await recent_turns(db, conversation_id, limit=s.suggestion_window_turns)
         if trigger.get("id") and not any(x["id"] == trigger["id"] for x in turns):
             turns.append({k: trigger.get(k) for k in ("id", "source", "role", "text", "language", "english")})
-        appts = (await db.execute(select(Appointment).where(
-            Appointment.patient_id == patient.id, Appointment.status == "booked", Appointment.starts_at > t)
+        appts = (await db.execute(appointments_for(patient.id).where(
+            Appointment.status == "booked", Appointment.starts_at > t)
             .order_by(Appointment.starts_at))).scalars().all()
         local_today = t.astimezone(ZoneInfo(tz)).date()
         ctx = {
@@ -197,16 +202,18 @@ async def _detect(conversation_id: uuid.UUID, trigger: dict) -> Suggestion | Non
 
 
 async def _upsert(conversation_id: uuid.UUID, trigger: dict, intent: Intent) -> Suggestion | None:
+    if get_settings().effective_scheduling == "disabled":
+        return None
     async with session_scope() as db:
         # Serialize per conversation across processes (API + worker both detect).
         conv = (await db.execute(select(Conversation).where(Conversation.id == conversation_id)
                                  .with_for_update())).scalar_one()
-        patient = await db.get(Patient, conv.patient_id)
+        patient = await calendar_patient(db, conv, conv.patient_id)
         t = await now(db)
         tz = patient.timezone
         await expire_stale(db, conversation_id)
-        appts = (await db.execute(select(Appointment).where(
-            Appointment.patient_id == patient.id, Appointment.status == "booked", Appointment.starts_at > t)
+        appts = (await db.execute(appointments_for(patient.id).where(
+            Appointment.status == "booked", Appointment.starts_at > t)
             .order_by(Appointment.starts_at))).scalars().all()
         by_id = {str(a.id): a for a in appts}
         tool, pref = intent.intent, intent.preference
@@ -326,7 +333,8 @@ async def expire_stale(db: AsyncSession, conversation_id: uuid.UUID) -> None:
 
 async def create_manual(db: AsyncSession, actor: Actor, conv: Conversation, tool: str,
                         appointment_id: uuid.UUID | None, slot_id: uuid.UUID | None) -> Suggestion:
-    patient = await db.get(Patient, conv.patient_id)
+    require_scheduling()
+    patient = await calendar_patient(db, conv, conv.patient_id)
     t = await now(db)
     await expire_stale(db, conv.id)
     if (await db.execute(select(Suggestion.id).where(Suggestion.conversation_id == conv.id,
@@ -334,22 +342,23 @@ async def create_manual(db: AsyncSession, actor: Actor, conv: Conversation, tool
         raise conflict("suggestion_open", "There is already an open suggestion for this conversation.")
     appt = None
     if tool in ("reschedule", "cancel"):
-        appt = await db.get(Appointment, appointment_id) if appointment_id else None
-        if appt is None or appt.patient_id != patient.id:
+        appt = await db.scalar(appointments_for(patient.id).where(Appointment.id == appointment_id))
+        if appt is None:
             raise invalid("invalid_appointment", "Choose one of this patient's appointments.")
-        if appt.status != "booked":
+        if appt.status != "booked" or appt.starts_at <= t + timedelta(minutes=30):
             raise conflict("appointment_not_booked", "That appointment is not currently booked.")
     slot = None
     if tool != "cancel":
         if slot_id:
-            slot = await db.get(AppointmentSlot, slot_id)
+            slot = await db.scalar(select(AppointmentSlot).where(
+                AppointmentSlot.id == slot_id, AppointmentSlot.org_id == patient.org_id))
         else:  # no slot chosen: propose the earliest free one (after the current booking, for a reschedule)
             found, _ = await candidate_slots(db, patient.org_id, patient.timezone, Preference(), t,
                                              avoid_start=appt.starts_at if appt else None)
             slot = found[0] if found else None
-        if slot is None or slot.org_id != patient.org_id:
+        if slot is None:
             raise invalid("invalid_slot", "Choose an available slot.")
-        if slot.reserved_by is not None:
+        if slot.reserved_by is not None or slot.starts_at <= t + timedelta(minutes=30) or slot.ends_at <= slot.starts_at:
             raise conflict("slot_taken", "That slot is no longer available.")
     sg = Suggestion(id=uuid.uuid4(), conversation_id=conv.id, patient_id=patient.id, kind="appointment",
                     status="pending", revision=1, trigger_source="staff", requested_by="staff", evidence=[],
@@ -444,53 +453,53 @@ def reminder_plan(starts_at: datetime, tz: str, kind: str, location: str, lang: 
 
 async def send(db: AsyncSession, actor: Actor, suggestion_id: uuid.UUID, expected_revision: int,
                slot_id: uuid.UUID | None) -> Suggestion:
-    sg = (await db.execute(select(Suggestion).where(Suggestion.id == suggestion_id).with_for_update())).scalar_one()
+    provider = require_scheduling()
+    sg = await db.get(Suggestion, suggestion_id, with_for_update=True, populate_existing=True)
     await expire_stale(db, sg.conversation_id)
     if sg.status != "pending":
         raise conflict("suggestion_not_pending", f"This suggestion is {sg.status}.", {"status": sg.status})
     if sg.revision != expected_revision:
         raise conflict("revision_conflict", "Kiro updated this suggestion. Review it again.",
                        {"current_revision": sg.revision})
-    patient = await db.get(Patient, sg.patient_id)
     conv = await db.get(Conversation, sg.conversation_id)
+    patient = await calendar_patient(db, conv, sg.patient_id)
     t = await now(db)
     appt = None
-    if sg.appointment_id:
-        appt = await db.get(Appointment, sg.appointment_id)
-        await db.refresh(appt)
-        if appt.status != "booked" or appt.version != sg.appointment_version:
+    if sg.tool in ("cancel", "reschedule"):
+        appt = await db.scalar(appointments_for(patient.id).where(Appointment.id == sg.appointment_id))
+        if (appt is None or appt.status != "booked" or appt.version != sg.appointment_version
+                or appt.starts_at <= t or appt.starts_at != (sg.starts_at if sg.tool == "cancel" else sg.previous_starts_at)):
             raise conflict("appointment_changed", "The appointment changed since Kiro suggested this. Refresh.")
     if sg.tool != "cancel":
-        if slot_id is not None and slot_id != sg.slot_id:
-            slot = await db.get(AppointmentSlot, slot_id)
-            if slot is None or slot.org_id != conv.org_id:
-                raise invalid("invalid_slot", "Choose an available slot.")
-            if slot.reserved_by is not None or slot.starts_at <= t:
-                raise conflict("slot_taken", "That slot is no longer available.")
+        chosen_id = slot_id or sg.slot_id
+        if chosen_id is None:
+            raise invalid("slot_required", "Choose a time to offer.")
+        slot = await db.scalar(select(AppointmentSlot).where(
+            AppointmentSlot.id == chosen_id, AppointmentSlot.org_id == conv.org_id))
+        if slot is None:
+            raise invalid("invalid_slot", "Choose an available slot.")
+        if slot.reserved_by is not None or slot.starts_at <= t + timedelta(minutes=30) or slot.ends_at <= slot.starts_at:
+            raise conflict("slot_taken", "That slot is no longer available.")
+        if slot.id != sg.slot_id:
             _set_slot(sg, slot, appt, sg.tool)
             sg.matches_preference = _matches(slot.starts_at.astimezone(ZoneInfo(sg.timezone)), _pref(sg))
             sg.rationale = (sg.rationale + f" Staff chose {_when(slot.starts_at, sg.timezone, 'en')} instead.")[:1000]
-        if sg.slot_id is None:
-            raise invalid("slot_required", "Choose a time to offer.")
-        slot = await db.get(AppointmentSlot, sg.slot_id)
-        await db.refresh(slot)
-        if slot.reserved_by is not None:
-            raise conflict("slot_taken", "That slot was just taken. Choose another time.")
-        sg.slot_version = slot.version
+        elif (sg.slot_version != slot.version or sg.starts_at != slot.starts_at or sg.ends_at != slot.ends_at
+              or sg.clinician != slot.clinician or sg.location != slot.location):
+            raise conflict("slot_changed", "That slot changed. Choose another time.")
     kind = appt.kind if appt else "Follow-up review"
     language = text_language(patient.preferred_language)
     ptext, en = offer_texts(sg.tool, kind, sg.starts_at, sg.previous_starts_at, sg.clinician, sg.location,
                             sg.timezone, language)
     plan = reminder_plan(sg.starts_at, sg.timezone, kind, sg.location or "", language, t) \
         if sg.tool != "cancel" and sg.starts_at else []
-    args: dict = {"patient_id": str(patient.id), "kind": kind}
+    args: dict = {"patient_id": str(patient.id), "kind": kind, "provider": provider}
     versions: dict = {}
     if appt is not None:
         args["appointment_id"] = str(appt.id)
         versions["appointment"] = appt.version
     if sg.tool != "cancel":
-        args["slot_id"] = str(sg.slot_id)
-        args["slot_starts_at"] = sg.starts_at.isoformat()
+        args.update(slot_details(slot))
         versions["slot"] = sg.slot_version
     offer_hash = canonical_hash({"patient_text": ptext, "english": en, "language": language})
     payload = {"suggestion_id": str(sg.id), "revision": sg.revision, "conversation_id": str(sg.conversation_id),
@@ -525,7 +534,7 @@ async def send(db: AsyncSession, actor: Actor, suggestion_id: uuid.UUID, expecte
 
 
 async def dismiss(db: AsyncSession, actor: Actor, suggestion_id: uuid.UUID, expected_revision: int | None) -> Suggestion:
-    sg = (await db.execute(select(Suggestion).where(Suggestion.id == suggestion_id).with_for_update())).scalar_one()
+    sg = await db.get(Suggestion, suggestion_id, with_for_update=True, populate_existing=True)
     if sg.status == "dismissed":
         return sg
     if sg.status not in ("pending", "offered"):
@@ -554,6 +563,8 @@ async def respond(actor: Actor, offer_id: uuid.UUID, response: str, key: str) ->
             raise not_found("offer")
         if sg.response_key is not None and sg.response_key == f"{actor.id}:{key}":
             return sg, True
+        if response == "accept":
+            provider = require_scheduling()
         t = await now(db)
         if sg.status == "offered" and sg.starts_at is not None and sg.starts_at <= t + timedelta(minutes=30):
             sg.status, sg.closed_at, sg.updated_at = "expired", t, t
@@ -567,7 +578,8 @@ async def respond(actor: Actor, offer_id: uuid.UUID, response: str, key: str) ->
         if expired:
             pass
         else:
-            patient = await db.get(Patient, sg.patient_id)
+            conv = await authorized_conversation(db, actor, sg.conversation_id)
+            patient = await calendar_patient(db, conv, sg.patient_id)
             language = text_language(patient.preferred_language)
             m = ChatMessage(conversation_id=sg.conversation_id, sender_user_id=actor.id, sender_role="patient",
                             origin="human", text=response_text(sg.tool, response, language),
@@ -587,7 +599,20 @@ async def respond(actor: Actor, offer_id: uuid.UUID, response: str, key: str) ->
                 await audit(db, actor.id, "offer.decline", "suggestion", sg.id, entity_version=sg.revision)
                 return sg, False
             approval = await db.get(Approval, sg.approval_id)
+            if approval is None:
+                raise conflict("offer_changed", "This offer can no longer be confirmed. Contact your care team.")
             p = approval.payload
+            if (approval.kind != "suggestion" or approval.entity_id != sg.id or approval.entity_revision != sg.revision
+                    or approval.payload_hash != canonical_hash(p) or p.get("patient_id") != str(patient.id)
+                    or p.get("conversation_id") != str(conv.id) or p.get("tool") != sg.tool
+                    or p.get("offer_hash") != sg.offer_hash or p.get("idempotency_key") != f"suggestion:{sg.id}:{sg.revision}"
+                    or p.get("offer_text") != sg.offer_text or p.get("offer_text_en") != sg.offer_text_en
+                    or p["arguments"].get("appointment_id") != (str(sg.appointment_id) if sg.appointment_id else None)
+                    or p["arguments"].get("slot_id") != (str(sg.slot_id) if sg.slot_id else None)
+                    or p["entity_versions"].get("slot") != sg.slot_version
+                    or p["entity_versions"].get("appointment") != sg.appointment_version
+                    or p["arguments"].get("patient_id") != str(patient.id) or p["arguments"].get("provider", "mock") != provider):
+                raise conflict("offer_changed", "This offer can no longer be confirmed. Contact your care team.")
             aid = uuid.uuid4()
             a = ActionProposal(id=aid, conversation_id=sg.conversation_id, patient_id=sg.patient_id, tool=p["tool"],
                                arguments=p["arguments"], entity_versions=p["entity_versions"],
@@ -601,6 +626,9 @@ async def respond(actor: Actor, offer_id: uuid.UUID, response: str, key: str) ->
             await emit_offer(db, sg)
             await emit_suggestion(db, sg)
             await audit(db, actor.id, "offer.accept", "suggestion", sg.id, entity_version=sg.revision)
+            if provider == "local":
+                await execute_local(db, a)
+                return await finish_after_action(sg.id, a.result, db), False
             key_, tool, args, versions = a.idempotency_key, a.tool, a.arguments, a.entity_versions
     if expired:
         raise conflict("offer_expired", "This time has passed. Your care team will suggest another.")
@@ -637,10 +665,10 @@ async def on_action_result(action_id: uuid.UUID) -> None:
     await finish_after_action(sg.id, result)
 
 
-async def finish_after_action(sg_id: uuid.UUID, result: dict) -> Suggestion:
+async def finish_after_action(sg_id: uuid.UUID, result: dict, transaction: AsyncSession | None = None) -> Suggestion:
     from .reminders import emit_reminder, next_due, reminder_hash
 
-    async with session_scope() as db:
+    async with (nullcontext(transaction) if transaction is not None else session_scope()) as db:
         sg = (await db.execute(select(Suggestion).where(Suggestion.id == sg_id).with_for_update())).scalar_one()
         if sg.status != "accepted":
             return sg
@@ -689,10 +717,10 @@ async def finish_after_action(sg_id: uuid.UUID, result: dict) -> Suggestion:
 async def _repropose(db: AsyncSession, failed: Suggestion, t: datetime) -> Suggestion | None:
     """Slot taken (or similar) at accept time: Kiro immediately proposes the next slot to staff as a new suggestion."""
     conv = await db.get(Conversation, failed.conversation_id)
-    appt = await db.get(Appointment, failed.appointment_id) if failed.appointment_id else None
-    if appt is not None:
-        await db.refresh(appt)
-        if appt.status != "booked":
+    appt = None
+    if failed.appointment_id:
+        appt = await db.scalar(appointments_for(failed.patient_id).where(Appointment.id == failed.appointment_id))
+        if appt is None or appt.status != "booked" or appt.starts_at <= t:
             return None
     if (await db.execute(select(Suggestion.id).where(Suggestion.conversation_id == conv.id,
                                                      Suggestion.status.in_(SUGGESTION_OPEN)))).first():
@@ -721,6 +749,8 @@ async def _repropose(db: AsyncSession, failed: Suggestion, t: datetime) -> Sugge
 async def open_counts(db: AsyncSession, conversation_id: uuid.UUID) -> int:
     from sqlalchemy import func
 
+    if get_settings().effective_scheduling == "disabled":
+        return 0
     return (await db.execute(select(func.count()).select_from(Suggestion).where(
         Suggestion.conversation_id == conversation_id, Suggestion.status == "pending"))).scalar_one()
 

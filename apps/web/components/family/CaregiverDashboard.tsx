@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { Check, ChevronDown, CircleUserRound, Languages, LogOut, Plus } from "lucide-react";
 import { KiroLogo } from "../brand/Logo";
 import {
@@ -16,18 +15,20 @@ import {
   Spinner,
   cx,
 } from "../ui";
-import { useSession } from "@/lib/session";
-import { familyApi, type FamilyLink, type UiText, type VoiceCapabilities } from "@/lib/family";
+import { SessionGate, type SessionProps } from "@/lib/session";
+import type { FamilyLink, UiText } from "@/lib/family";
 import { useFamilyHome } from "@/lib/familyState";
 import { AgentManager, CreateAgent } from "./CaregiverCompanion";
 import { ConnectionDetails, InvitationForm, PendingConnection } from "./CaregiverConnections";
 import { SharedCare } from "./SharedCare";
 
 export function CaregiverDashboard() {
-  const { me, error: sessionError, signOut } = useSession("caregiver");
-  const { home: snapshot, error, refresh, revision, poll, offline, expired } = useFamilyHome(!!me);
-  const home = offline || expired ? null : snapshot;
-  const [caps, setCaps] = useState<VoiceCapabilities | null>(null);
+  return <SessionGate area="caregiver" workspace={CaregiverWorkspace} />;
+}
+
+function CaregiverWorkspace({ me, signOut }: SessionProps) {
+  const { home: snapshot, error, refresh, revision, poll, offline } = useFamilyHome(true);
+  const home = offline ? null : snapshot;
   // A fragment carries only the link identifier; clinical reads always use a membership from the server.
   const [selected, setSelected] = useState<string | null>("");
   const [claimedMember, setClaimedMember] = useState<string | null>(null);
@@ -50,24 +51,8 @@ export function CaregiverDashboard() {
     setSelected(id);
   }
   const [invite, setInvite] = useState(false);
-  const [zh, setZh] = useState(false);
+  const [zh, setZh] = useState(me.preferred_language.startsWith("zh"));
   const t: UiText = (en, cn) => (zh ? cn : en);
-  useEffect(() => {
-    if (!me) return;
-    let mounted = true;
-    setZh(me.preferred_language.startsWith("zh"));
-    familyApi
-      .capabilities()
-      .then((value) => {
-        if (mounted) setCaps(value);
-      })
-      .catch(() => {
-        if (mounted) setCaps(null);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [me]);
   const active = home?.links.filter((link) => link.status === "active") ?? [];
   const pending = home?.links.filter((link) => link.status === "pending") ?? [];
   const memberships = [...active, ...pending];
@@ -100,39 +85,6 @@ export function CaregiverDashboard() {
     setClaimedMember(claim.id);
     await refresh(true);
   }
-  if (sessionError)
-    return (
-      <main className="p-7">
-        <Notice tone="danger">{sessionError}</Notice>
-      </main>
-    );
-  if (!me)
-    return (
-      <main className="grid min-h-dvh place-items-center">
-        <Spinner label="Loading your workspace" />
-      </main>
-    );
-
-  if (expired)
-    return (
-      <main lang={zh ? "zh" : "en"} className="mx-auto grid min-h-dvh max-w-lg content-center gap-6 px-5">
-        <KiroLogo size={26} />
-        <Notice
-          tone="warn"
-          action={
-            <Link
-              className="inline-flex min-h-11 items-center rounded-md px-2 font-medium text-accent-ink underline"
-              href="/login"
-            >
-              {t("Sign in", "登录")}
-            </Link>
-          }
-        >
-          {t("Your session has ended. Sign in to see shared care.", "登录已过期。请重新登录以查看分享内容。")}
-        </Notice>
-      </main>
-    );
-
   const account = (mobile: boolean) => (
     <Menu
       label={t("Account", "账号")}
@@ -249,14 +201,6 @@ export function CaregiverDashboard() {
         {!home && !error && !offline && (
           <Spinner label={t("Loading family connections", "正在加载家属关联")} />
         )}
-        {!!home?.pending_voice_deletions && (
-          <Notice role="status" className="mb-5">
-            {t(
-              "Your removed voice is unavailable. Deletion is still in progress.",
-              "已移除的声音无法再使用。删除仍在进行中。",
-            )}
-          </Notice>
-        )}
         {home && (
           <>
             <header className="mb-6 border-b border-line pb-4 md:mb-7 md:pb-6">
@@ -323,9 +267,7 @@ export function CaregiverDashboard() {
                     <AgentManager
                       key={agent.id}
                       agent={agent}
-                      caps={caps}
                       t={t}
-                      zh={zh}
                       refresh={() => refresh()}
                     />
                   ) : (

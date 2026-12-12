@@ -1,21 +1,20 @@
 "use client";
 // Patient home: one conversation with the care team, a big "Call nurse", Kiro Companion, and upcoming visits.
-import { BellOff, BellRing, CalendarClock, Check, ChevronRight, Globe, LogOut, MapPin, Mic, Phone, SendHorizontal, Settings2, Sparkles, Stethoscope, UsersRound } from "lucide-react";
+import { BellOff, BellRing, CalendarClock, ChevronRight, Globe, LogOut, MapPin, Phone, SendHorizontal, Settings2, Sparkles, Stethoscope, UsersRound } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CompanionHome, CompanionSession, Conversation, LanguageCapability, Message, PatientAppointmentView, Reminder, ServiceStatus } from "@kiro/contracts";
-import { acceptRinging, api, ApiError, newId, request } from "@/lib/api";
+import { acceptRinging, api, ApiError, newId } from "@/lib/api";
 import { useCallMedia } from "@/lib/call";
 import { useEventStream } from "@/lib/events";
 import { DEFAULT_TZ, appointmentKind, clinicTextLanguage, isZh } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { SessionGate, type SessionProps } from "@/lib/session";
 import { Store, TERMINAL_CALL, openCall, sessionTurns, sortedMessages, sortedSegments, useConv } from "@/lib/store";
 import { FamilyChoices, FamilyStart, PatientFamilySettings } from "../family/PatientFamily";
-import { familyApi, type VoiceCapabilities } from "@/lib/family";
+import { PracticeBar } from "../PracticeBar";
 import { useFamilyHome } from "@/lib/familyState";
-import { MyVoiceDialog } from "../MyVoiceDialog";
 import { KiroLogo } from "../brand/Logo";
 import { useIncomingCue, useReportShown, useStickyScroll } from "../Captions";
-import { Avatar, Button, Dialog, EmptyState, IconButton, Notice, Spinner, cx } from "../ui";
+import { Avatar, Button, Dialog, EmptyState, IconButton, Notice, Spinner, cx, useToast } from "../ui";
 import { CallScreen } from "./CallScreen";
 import { CheckinConfirm, CompanionEntry, CompanionOnboarding, CompanionScreen, CompanionSettings, NudgeBanner } from "./Companion";
 import { PatientMessage, dateParts, dayLabel } from "./Messages";
@@ -23,13 +22,13 @@ import { PatientMessage, dateParts, dayLabel } from "./Messages";
 type Sheet = null | "lang" | "plan" | "onboard" | "kiro-settings" | "checkin" | "settings" | "family";
 
 export function PatientApp() {
-  const { me, error: sessionError, signOut } = useSession("patient");
-  const family = useFamilyHome(!!me);
+  return <SessionGate area="patient" workspace={PatientWorkspace} />;
+}
+
+function PatientWorkspace({ me, signOut, leave }: SessionProps) {
+  const { toast } = useToast();
+  const family = useFamilyHome(me.capabilities.includes("manage_family"));
   const [familyChoice, setFamilyChoice] = useState<string | null>(null);
-  const [familyCaps, setFamilyCaps] = useState<VoiceCapabilities | null>(null);
-  useEffect(() => {
-    if (me) void familyApi.capabilities().then(setFamilyCaps).catch(() => setFamilyCaps(null));
-  }, [me]);
   const store = useMemo(() => new Store(), []);
   const [conv, setConv] = useState<Conversation | null>(null);
   const [status, setStatus] = useState<ServiceStatus | null>(null);
@@ -41,13 +40,6 @@ export function PatientApp() {
   const [callError, setCallError] = useState<string | null>(null);
   const [callbackState, setCallbackState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [sheet, setSheet] = useState<Sheet>(null);
-  const [voiceOpen, setVoiceOpen] = useState(false);
-  const [hasVoice, setHasVoice] = useState(false);
-  useEffect(() => {
-    void request<{ has_voice: boolean }>("GET", "/v1/me/voice")
-      .then((v) => setHasVoice(!!v.has_voice))
-      .catch(() => {});
-  }, []);
   const [home, setHome] = useState<CompanionHome | null>(null);
   const [companionId, setCompanionId] = useState<string | null>(null);
   const [companionErr, setCompanionErr] = useState<string | null>(null);
@@ -90,7 +82,7 @@ export function PatientApp() {
     if (conv) void api.appointments(conv.id).then(setAppts).catch(() => {});
   }, [conv]);
 
-  const { stream, status: streamStatus } = useEventStream(!!me, (m) => {
+  const { stream, status: streamStatus } = useEventStream((m) => {
     if (m.kind === "event") {
       store.apply(m.event);
       const ty = m.event.type;
@@ -98,7 +90,7 @@ export function PatientApp() {
       if (ty === "nudge.created" || ty === "checkin.updated" || ty === "companion.session.updated") scheduleHome();
       if (ty === "call.ringing") {
         const call = (m.event.payload as { call: { id: string; callee: { id: string } } }).call;
-        if (call.callee.id === me?.id) setFocusCallId(call.id); // the nurse is calling back
+        if (call.callee.id === me.id) setFocusCallId(call.id); // the nurse is calling back
       }
     } else if (conv && (m.kind === "resync" || m.kind === "reconnected")) {
       void loadSnapshots(conv.id).catch(() => {});
@@ -107,7 +99,6 @@ export function PatientApp() {
 
   // initial load
   useEffect(() => {
-    if (!me) return;
     store.viewerLanguage = clinicTextLanguage(me.preferred_language);
     setLang(me.preferred_language);
     (async () => {
@@ -149,16 +140,16 @@ export function PatientApp() {
       void api.endCompanion(companionId).catch(() => {});
     }
   }, [callOpen, companionId]);
-  const iAmCaller = !!focusCall && focusCall.caller.id === me?.id;
+  const iAmCaller = !!focusCall && focusCall.caller.id === me.id;
   const shouldJoin =
     !!focusCall &&
     (iAmCaller
       ? ["ringing", "accepted", "active", "reconnecting"].includes(focusCall.status)
       : ["accepted", "active", "reconnecting"].includes(focusCall.status));
-  const media = useCallMedia(focusCall, shouldJoin, { meId: me?.id, onCall: (x) => store.upsertCall(x) });
+  const media = useCallMedia(focusCall, shouldJoin, { meId: me.id, onCall: (x) => store.upsertCall(x) });
   const segments = useMemo(() => sortedSegments(c, focusCall?.id), [c, focusCall?.id]);
-  const incomingCue = useIncomingCue(c.cues, focusCall?.id, me?.id ?? "");
-  useReportShown(focusCall?.id, segments, me?.id ?? "", !!focusCall && ["active", "accepted", "reconnecting"].includes(focusCall.status));
+  const incomingCue = useIncomingCue(c.cues, focusCall?.id, me.id);
+  useReportShown(focusCall?.id, segments, me.id, !!focusCall && ["active", "accepted", "reconnecting"].includes(focusCall.status));
 
   // Load the transcript snapshot once per live call (covers reconnects).
   useEffect(() => {
@@ -186,10 +177,18 @@ export function PatientApp() {
   const openCallbacks = Object.values(c.callbacks).filter((x) => x.status === "open");
   const langCap: LanguageCapability | undefined = status?.languages.find((l) => l.code === lang);
   const callLanguage = focusCall?.patient_language ?? lang;
-  const captionsAllowed = status?.languages.find((l) => l.code === callLanguage)?.status !== "unavailable";
+  const captionsAllowed = me.capabilities.includes("live_captions") &&
+    status?.languages.find((l) => l.code === callLanguage)?.status !== "unavailable";
 
   async function startCall() {
     if (!conv) return;
+    if (me.practice_expires_at && !conv.staff_online) {
+      toast({ title: t("Pair a device first", "请先配对设备"), description: t(
+        "Choose Pair device and join as the nurse in another browser or private window.",
+        "选择“配对设备”，在另一浏览器或隐私窗口以护士身份加入。",
+      ) });
+      return;
+    }
     setCallBusy(true);
     setCallError(null);
     setCallbackState("idle");
@@ -296,15 +295,15 @@ export function PatientApp() {
     await ringing;
   }
 
-  if (sessionError || loadError)
+  if (loadError)
     return (
       <main className="mx-auto max-w-md p-6">
         <Notice tone="danger" title={t("Something went wrong", "出了点问题")}>
-          {sessionError || loadError}
+          {loadError}
         </Notice>
       </main>
     );
-  if (!me || !conv)
+  if (!conv)
     return (
       <main className="flex min-h-dvh items-center justify-center bg-bg">
         <Spinner label="Loading" />
@@ -318,8 +317,9 @@ export function PatientApp() {
 
   return (
     <div className="mx-auto flex h-dvh max-w-xl flex-col bg-bg sm:border-x sm:border-line" lang={zh ? "zh" : "en"}>
+      <PracticeBar me={me} leave={leave} />
       {/* Header: who you're talking to */}
-      <header className="safe-top shrink-0 border-b border-line bg-surface">
+      <header className={cx("shrink-0 border-b border-line bg-surface", !me.practice_expires_at && "safe-top")}>
         <div className="flex items-center gap-3 px-4 py-3">
           <Avatar name={nurse.display_name} size="md" className="size-12! text-base!" />
           <div className="min-w-0 flex-1">
@@ -329,8 +329,9 @@ export function PatientApp() {
             <p className="flex items-center gap-1.5 truncate text-[15px] text-muted" data-testid="nurse-presence" data-online={conv.staff_online}>
               <span aria-hidden className={cx("size-2 shrink-0 rounded-full", conv.staff_online ? "bg-success" : "bg-faint")} />
               <span>{conv.staff_online ? t("Online", "在线") : t("Away", "不在线")}</span>
-              <span aria-hidden>·</span>
-              <span className="truncate">{conv.clinic_name}</span>
+              <span className={cx("truncate", me.practice_expires_at && "hidden min-[440px]:inline")}>
+                <span aria-hidden>· </span>{conv.clinic_name}
+              </span>
             </p>
           </div>
           <button
@@ -376,7 +377,9 @@ export function PatientApp() {
             )}
           </Button>
           {!conv.staff_online && (
-            <p className="text-center text-[15px] text-muted">{t("Your nurse is away. You can still leave a message.", "护士暂时不在线，您仍可以留言。")}</p>
+            <p className="text-center text-[15px] text-muted">{me.practice_expires_at
+              ? t("Pair a device to try a call, or send a message.", "配对设备体验通话，或发送消息。")
+              : t("Your nurse is away. You can still leave a message.", "护士暂时不在线，您仍可以留言。")}</p>
           )}
           {openCallbacks.length > 0 && (
             <p className="text-center text-[15px] text-ink-2" role="status">
@@ -396,32 +399,6 @@ export function PatientApp() {
             <PlanRow next={nextAppt} reminders={activeReminders.length} zh={zh} lang={lang} onOpen={() => setSheet("plan")} />
             {home?.available && <CompanionEntry home={home} language={lang} zh={zh} onOpen={() => void openCompanion()} onCheckin={() => setSheet("checkin")} />}
           </div>
-          <button
-            type="button"
-            onClick={() => setVoiceOpen(true)}
-            data-testid="patient-clone-voice-card"
-            className="flex min-h-[64px] w-full items-center gap-3 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-left shadow-card transition-colors hover:border-line-strong hover:bg-sunken/60"
-          >
-            <span
-              className={cx(
-                "flex size-10 shrink-0 items-center justify-center rounded-full",
-                hasVoice ? "bg-success-soft text-success" : "bg-dawn-soft text-ink",
-              )}
-            >
-              {hasVoice ? <Check aria-hidden className="size-5" /> : <Mic aria-hidden className="size-5" />}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[16px] font-medium text-ink">
-                {hasVoice ? t("My voice · Active", "我的声音 · 已启用") : t("Clone my voice", "克隆我的声音")}
-              </span>
-              <span className="block truncate text-[14px] text-muted">
-                {hasVoice
-                  ? t("Tap to preview in English, Mandarin or Malay", "点击试听英文、中文或马来文翻译效果")
-                  : t("Let your nurse hear translations in your voice", "让护士听到用您自己声音朗读的翻译")}
-              </span>
-            </span>
-            <ChevronRight aria-hidden className="size-5 shrink-0 text-faint" />
-          </button>
           {earlierSession && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-sunken px-3 py-1">
               <p className="text-[16px]">{t(`Your chat with ${earlierName} is still open.`, `您与${earlierName}的对话仍在进行。`)}</p>
@@ -453,7 +430,7 @@ export function PatientApp() {
                         <span className="text-[14px] font-medium text-muted">{day}</span>
                       </li>
                     )}
-                    <PatientMessage m={m} myId={me.id} zh={zh} offer={m.offer ? (c.offers?.[m.offer.id] ?? m.offer) : null} />
+                    <PatientMessage m={m} myId={me.id} zh={zh} canAccept={me.capabilities.includes("respond_to_offers")} offer={m.offer ? (c.offers?.[m.offer.id] ?? m.offer) : null} />
                   </Fragment>
                 );
               })}
@@ -462,7 +439,8 @@ export function PatientApp() {
         </section>
       </div>
 
-      <Composer convId={conv.id} zh={zh} inputRef={composerRef} onSent={(m) => store.upsertMessage(m)} />
+      <Composer convId={conv.id} zh={zh} inputRef={composerRef} onSent={(m) => store.upsertMessage(m)}
+        sampleLanguage={me.practice_expires_at && messages.length === 1 ? lang : undefined} />
 
       {focusCall && (
         <CallScreen
@@ -515,7 +493,7 @@ export function PatientApp() {
 
       {!callOpen && selectedAgent && selectedLink && (
         <FamilyStart
-          agent={selectedAgent} link={selectedLink} caps={familyCaps} language={lang} t={t}
+          agent={selectedAgent} link={selectedLink} t={t}
           onClose={() => setFamilyChoice(null)}
           onChanged={() => family.refresh()}
           onCallNurse={() => {
@@ -595,18 +573,18 @@ export function PatientApp() {
       <Dialog open={sheet === "settings"} onClose={() => setSheet(null)} title={t("Settings", "设置")}>
         <div className="flex flex-col gap-2">
           <SettingsRow icon={<Globe aria-hidden />} label={t("Language", "语言")} value={langCap?.native_label ?? lang} onClick={() => setSheet("lang")} />
-          <SettingsRow icon={<Sparkles aria-hidden />} label={t("My voice (translation)", "我的声音（实时翻译）")} onClick={() => { setSheet(null); setVoiceOpen(true); }} testId="patient-my-voice" />
           {home?.available && home.profile.enabled && (
             <SettingsRow icon={<Sparkles aria-hidden />} label={t("Kiro settings", "Kiro 设置")} onClick={() => setSheet("kiro-settings")} testId="kiro-settings" />
           )}
-          <SettingsRow icon={<UsersRound aria-hidden />} label={t("Family sharing","家属分享")} onClick={()=>setSheet("family")} testId="family-settings" />
+          {me.capabilities.includes("manage_family") && (
+            <SettingsRow icon={<UsersRound aria-hidden />} label={t("Family sharing","家属分享")} onClick={()=>setSheet("family")} testId="family-settings" />
+          )}
           <SettingsRow icon={<LogOut aria-hidden />} label={t("Sign out", "退出登录")} onClick={() => void signOut()} testId="sign-out" />
           <div className="mt-4 flex justify-center text-muted">
             <KiroLogo size={22} tone="mono" />
           </div>
         </div>
       </Dialog>
-      <MyVoiceDialog open={voiceOpen} onClose={() => setVoiceOpen(false)} zh={zh} onChanged={setHasVoice} />
 
       <LanguageSheet
         open={sheet === "lang"}
@@ -701,11 +679,13 @@ function PlanRow({ next, reminders, zh, lang, onOpen }: { next?: PatientAppointm
 function Composer({
   convId,
   zh,
+  sampleLanguage,
   inputRef,
   onSent,
 }: {
   convId: string;
   zh: boolean;
+  sampleLanguage?: string;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   onSent: (m: Message) => void;
 }) {
@@ -713,6 +693,8 @@ function Composer({
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const pendingId = useRef<string | null>(null);
+  const sample = sampleLanguage === "zh" ? "请问我的预约可以改期吗？" : sampleLanguage === "ms"
+    ? "Boleh saya tukar tarikh janji temu saya?" : "Could I reschedule my appointment?";
   async function send() {
     const body = text.trim();
     if (!body || sending) return;
@@ -742,6 +724,17 @@ function Composer({
         <p className="mb-2 text-[15px] text-danger" role="alert">
           {err}
         </p>
+      )}
+      {sampleLanguage && !text && (
+        <button type="button" data-testid="practice-sample" lang={sampleLanguage}
+          className="mb-2 min-h-11 rounded-2xl border border-accent/30 bg-accent-soft px-3 py-2 text-left text-[15px] font-medium text-accent-ink"
+          onClick={() => {
+            pendingId.current = null;
+            setText(sample);
+            inputRef.current?.focus();
+          }}>
+          <span className="font-semibold">{zh ? "示例：" : sampleLanguage === "ms" ? "Contoh: " : "Try: "}</span>{sample}
+        </button>
       )}
       <div className="flex items-end gap-2">
         <label htmlFor="composer" className="sr-only">

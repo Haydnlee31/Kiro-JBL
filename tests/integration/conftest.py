@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DB = os.environ.get("KIRO_TEST_DB", "kiro_test")
+if not re.fullmatch(r"kiro_test(?:_[a-z0-9_]{1,50})?", TEST_DB):
+    raise RuntimeError("Use a disposable database named kiro_test or kiro_test_<suffix>")
 BASE = "postgresql+asyncpg://kiro:kiro@localhost:5433"
 os.environ["DATABASE_URL"] = f"{BASE}/{TEST_DB}"
+os.environ["KIRO_IGNORE_DOTENV"] = "1"
 os.environ["AI_MODE"] = "mock"
+os.environ["AI_PROVIDER"] = "gemini"
+os.environ["AI_PROVIDER_ADMIN_EMAILS"] = ""
+os.environ["CALL_MEDIA_PROVIDER"] = "webrtc"
+os.environ["OPENAI_API_KEY"] = os.environ["GEMINI_API_KEY"] = os.environ["GOOGLE_API_KEY"] = ""
 os.environ["APP_ENV"] = "development"
+os.environ["DEMO_CONTROLS_ENABLED"] = "true"
+os.environ["SESSION_SECRET"] = "temporary-integration-tests-only-0000000000"
 os.environ["TTS_ENABLED"] = "false"
+os.environ["READBACKS_ENABLED"] = "false"
 os.environ["INSIGHTS_DEBOUNCE_S"] = "0"  # Amendment B: tests drain background work deterministically
 os.environ["INSIGHTS_MIN_INTERVAL_S"] = "0"
 os.environ.setdefault("LIVEKIT_API_KEY", "test_key")
@@ -96,6 +107,12 @@ async def login(seeded):
     yield _login
     for c in clients:
         await c.aclose()
+
+
+async def allow_captions(call_id: str, patient: Client, staff: Client) -> None:
+    for participant in (patient, staff):
+        result = await participant.post(f"/v1/calls/{call_id}/transcription-consent", {"consent": True})
+        assert result.status_code == 200, result.text
 
 
 async def mark_online(user_email: str) -> None:

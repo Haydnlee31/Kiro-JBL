@@ -1,18 +1,8 @@
 "use client";
-/**
- * Pure Firebase WebRTC P2P + WebSocket Assist media hook for one nurse call (used by BOTH patient and nurse screens).
- *
- * - Human-to-human voice runs over WebRTC P2P, signaled via Cloud Firestore (`rtc_rooms/{room}/signals`) when
- *   Firebase env vars are configured, or via `/v1/ws/rtc/{room}` fallback relay in local dev / tests.
- * - Per-speaker microphone PCM audio streams over `/v1/ws/call-assist/{call_id}` to Gemini Live ASR
- *   (`gemini-3.5-transcribe-live`) ONLY when both people consent to captions.
- * - Private gender-matched interpreter audio (`gemini-3.8-flash-lite-tts`, 24 kHz PCM16) streams back over the
- *   listener's own WebSocket and plays via Web Audio API while ducking the remote human's `<audio>` element.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Call } from "@kiro/contracts";
-import { api } from "./api";
-import { getIceServers } from "./firebase";
+import { api, ApiError } from "./api";
+import type { LiveKitCall } from "./livekitCall";
 import { PcmPlayer, startMicPcmStream, type MicStreamer } from "./pcm";
 import { TERMINAL_CALL } from "./store";
 
@@ -114,6 +104,8 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
   const [remoteNames, setRemoteNames] = useState<string[]>([]);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const livekitRef = useRef<LiveKitCall | null>(null);
+  const cancelJoinRef = useRef<(() => void) | null>(null);
   const sigWsRef = useRef<WebSocket | null>(null);
   const assistWsRef = useRef<WebSocket | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -127,6 +119,9 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
 
   const callId = call?.id ?? null;
   const callStatus = call?.status ?? "none";
+  const bothConsented = !!call?.patient_consent && !!call?.staff_consent;
+  const sendCaptions = useRef(false);
+  sendCaptions.current = bothConsented && LIVE.has(callStatus);
   const meId = opts.meId ?? null;
   const onCallRef = useRef(opts.onCall);
   onCallRef.current = opts.onCall;
@@ -194,7 +189,8 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
 
   // Diagnostics / test hook
   useEffect(() => {
-    window.__kiroCall = {
+    if (process.env.NEXT_PUBLIC_KIRO_E2E !== "1") return;
+    const diagnostics = {
       state: callStatus,
       mediaState,
       callId,
@@ -211,16 +207,13 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
         originalVolume: humanVolume.current,
       }),
     };
+    window.__kiroCall = diagnostics;
+    return () => {
+      if (window.__kiroCall === diagnostics) delete window.__kiroCall;
+    };
   }, [callStatus, mediaState, callId, kiroConnected]);
 
-  const teardown = useCallback(async () => {
-    activeCallRef.current = null;
-    micStreamerRef.current?.stop();
-    micStreamerRef.current = null;
-    if (localStreamRef.current) {
-      for (const t of localStreamRef.current.getTracks()) t.stop();
-      localStreamRef.current = null;
-    }
+  const clearRemoteAudio = useCallback(() => {
     if (remoteMeterRef.current) {
       void remoteMeterRef.current.ctx.close().catch(() => {});
       remoteMeterRef.current = null;
@@ -231,7 +224,21 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
       remoteAudioElRef.current.remove();
       remoteAudioElRef.current = null;
     }
-    if (audioHost.current) audioHost.current.innerHTML = "";
+  }, []);
+
+  const teardown = useCallback(async () => {
+    cancelJoinRef.current?.();
+    cancelJoinRef.current = null;
+    activeCallRef.current = null;
+    micStreamerRef.current?.stop();
+    micStreamerRef.current = null;
+    livekitRef.current?.close();
+    livekitRef.current = null;
+    if (localStreamRef.current) {
+      for (const track of localStreamRef.current.getTracks()) track.stop();
+      localStreamRef.current = null;
+    }
+    clearRemoteAudio();
     stopKiroMeter();
     setKiroConnected(false);
     if (assistWsRef.current) {
@@ -260,21 +267,35 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
     }
     remotePeersRef.current.clear();
     setRemoteNames([]);
-  }, [stopKiroMeter]);
+  }, [clearRemoteAudio, stopKiroMeter]);
 
   const joinable = !!callId && shouldJoin && !TERMINAL_CALL.has(callStatus);
 
   useEffect(() => {
-    if (!callId || !joinable) return;
+    if (!callId || !joinable || !call) return;
     if (activeCallRef.current === callId) return;
     activeCallRef.current = callId;
+    const tokCallId = callId;
     let cancelled = false;
+    let retryAssist: ReturnType<typeof setTimeout> | undefined;
+    cancelJoinRef.current = () => {
+      cancelled = true;
+      clearTimeout(retryAssist);
+    };
     setMediaState("connecting");
     setMediaError(null);
 
+    function disconnectAudio() {
+      if (cancelled) return;
+      void teardown();
+      setMediaState("disconnected");
+      setMediaError("Audio disconnected. Please rejoin the call.");
+    }
+
     (async () => {
       try {
-        const tok = await api.mediaToken(callId);
+        const requestedAt = Date.now();
+        let tok = await api.mediaToken(callId);
         if (cancelled) return;
 
         // 1. Capture local microphone
@@ -288,26 +309,27 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
             stream.getTracks().forEach((t) => t.stop());
             return;
           }
+          for (const track of stream.getAudioTracks()) track.enabled = !mutedRef.current;
           localStreamRef.current = stream;
           setMicError(null);
         } catch (e) {
+          if (cancelled) return;
           setMicError(
             e instanceof Error && /denied|NotAllowed|Permission/i.test(e.name + e.message) ? "denied" : "unavailable",
           );
         }
 
-        // 2. Peer-to-peer WebRTC connection for human-to-human audio
-        const pc = new RTCPeerConnection({ iceServers: getIceServers() });
-        pcRef.current = pc;
-        if (stream) {
-          for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
-        } else {
-          pc.addTransceiver("audio", { direction: "recvonly" });
+        if (Date.now() - requestedAt > (tok.expires_in_s - 10) * 1000) {
+          const fresh = await api.mediaToken(callId);
+          if (cancelled) return;
+          if (fresh.provider !== tok.provider || fresh.room !== tok.room) throw new Error("Audio provider changed.");
+          tok = fresh;
         }
 
-        pc.ontrack = (ev) => {
+        const wsBase = tok.url.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://").replace(/\/$/, "");
+        const playRemote = (remoteStream: MediaStream | null) => {
           if (cancelled) return;
-          const remoteStream = ev.streams[0] || new MediaStream([ev.track]);
+          if (!remoteStream) return clearRemoteAudio();
           let el = remoteAudioElRef.current;
           if (!el) {
             el = document.createElement("audio");
@@ -334,6 +356,43 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           }
         };
 
+        if (tok.provider === "livekit") {
+          if (!tok.livekit?.url || !tok.livekit.token || !["caller", "callee"].includes(tok.livekit.identity)) {
+            throw new Error("Missing LiveKit audio credentials.");
+          }
+          const { createLiveKitCall } = await import("./livekitCall");
+          if (cancelled) return;
+          const other = tok.livekit.identity === "caller" ? call.callee : call.caller;
+          const session = createLiveKitCall(tok.livekit, stream?.getAudioTracks()[0], {
+            audio: playRemote,
+            state: (state) => {
+              if (!cancelled) setMediaState(state);
+            },
+            peer: (present) => {
+              if (cancelled) return;
+              remotePeersRef.current.clear();
+              if (present) remotePeersRef.current.set(`user:${other.id}`, other.display_name);
+              setRemoteNames(present ? [other.display_name] : []);
+            },
+            disconnected: disconnectAudio,
+          });
+          livekitRef.current = session;
+          if (mutedRef.current) session.setMuted(true);
+          await session.connect();
+          if (!cancelled) connectAssist(tok.token);
+          return;
+        }
+        if (tok.provider !== "webrtc" || tok.livekit) throw new Error("Unsupported call audio provider.");
+
+        const pc = new RTCPeerConnection({ iceServers: tok.ice_servers ?? [] });
+        pcRef.current = pc;
+        if (stream) {
+          for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
+        } else {
+          pc.addTransceiver("audio", { direction: "recvonly" });
+        }
+        pc.ontrack = (event) => playRemote(event.streams[0] || new MediaStream([event.track]));
+
         const updatePcState = () => {
           if (cancelled || pcRef.current !== pc) return;
           const st = pc.connectionState;
@@ -357,8 +416,6 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
           updatePcState();
         };
 
-        // Reliable WebSocket signaling relay (HMAC-authenticated, zero Firestore auth mismatch)
-        const wsBase = tok.url.replace(/^http:\/\//, "ws://").replace(/^https:\/\//, "wss://").replace(/\/$/, "");
         const sigWs = new WebSocket(`${wsBase}/v1/ws/rtc/${encodeURIComponent(tok.room)}?token=${encodeURIComponent(tok.token)}`);
         sigWsRef.current = sigWs;
 
@@ -472,76 +529,99 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
         sigWs.onerror = () => {
           if (!cancelled && pc.connectionState !== "connected") setMediaState("reconnecting");
         };
+        sigWs.onclose = disconnectAudio;
 
-        // 3. Connect Assist WebSocket (per-speaker Gemini Live ASR + private Gemini 3.8 TTS interpreter)
-        const assistWs = new WebSocket(
-          `${wsBase}/v1/ws/call-assist/${encodeURIComponent(callId)}?token=${encodeURIComponent(tok.token)}`,
-        );
-        assistWs.binaryType = "arraybuffer";
-        assistWsRef.current = assistWs;
+        connectAssist(tok.token);
 
-        assistWs.onopen = () => {
-          if (cancelled) return;
-          setKiroConnected(true);
-          if (stream) {
-            micStreamerRef.current = startMicPcmStream(
-              stream,
-              (pcm) => {
-                if (assistWs.readyState === WebSocket.OPEN) assistWs.send(pcm);
-              },
-              () => mutedRef.current,
-            );
-          }
-        };
-        assistWs.onmessage = (ev) => {
-          if (cancelled) return;
-          if (ev.data instanceof ArrayBuffer) {
-            startKiroPlayer().enqueue(ev.data);
-            return;
-          }
-          try {
-            const msg = JSON.parse(String(ev.data));
-            if (msg.type === "interpreter_stop") {
-              kiroPlayerRef.current?.flush();
+        function connectAssist(token: string) {
+          const assistWs = new WebSocket(
+            `${wsBase}/v1/ws/call-assist/${encodeURIComponent(tokCallId)}?token=${encodeURIComponent(token)}`,
+          );
+          assistWs.binaryType = "arraybuffer";
+          assistWsRef.current = assistWs;
+          assistWs.onopen = () => {
+            if (cancelled) return;
+            setKiroConnected(true);
+            if (stream) {
+              micStreamerRef.current = startMicPcmStream(
+                stream,
+                (pcm) => {
+                  if (sendCaptions.current && assistWs.readyState === WebSocket.OPEN && assistWs.bufferedAmount < 48000) {
+                    assistWs.send(pcm);
+                  }
+                },
+                () => mutedRef.current,
+              );
             }
-          } catch {
-            /* ignore */
+          };
+          assistWs.onmessage = (event) => {
+            if (cancelled) return;
+            if (event.data instanceof ArrayBuffer) {
+              if (sendCaptions.current && diag.current.enabled && diag.current.active) {
+                startKiroPlayer().enqueue(event.data);
+              }
+              return;
+            }
+            try {
+              if (JSON.parse(String(event.data)).type === "interpreter_stop") kiroPlayerRef.current?.flush();
+            } catch {
+              return;
+            }
+          };
+          assistWs.onclose = (event) => {
+            if (cancelled) return;
+            micStreamerRef.current?.stop();
+            micStreamerRef.current = null;
+            setKiroConnected(false);
+            kiroPlayerRef.current?.flush();
+            if (event.code >= 4400 || event.code === 1000) return disconnectAudio();
+            retryAssist = setTimeout(reopenAssist, event.code === 1013 ? 15000 : 3000);
+          };
+        }
+
+        async function reopenAssist() {
+          if (cancelled) return;
+          try {
+            const fresh = await api.mediaToken(tokCallId);
+            if (cancelled) return;
+            if (fresh.room !== tok.room || fresh.provider !== tok.provider) return disconnectAudio();
+            connectAssist(fresh.token);
+          } catch (error) {
+            if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) return disconnectAudio();
+            if (!cancelled) retryAssist = setTimeout(reopenAssist, 5000);
           }
-        };
-        assistWs.onclose = () => {
-          if (!cancelled) setKiroConnected(false);
-        };
+        }
       } catch (e) {
         if (cancelled) return;
+        const livekit = !!livekitRef.current;
+        void teardown();
         setMediaState("failed");
-        setMediaError(e instanceof Error ? e.message : "Could not connect audio.");
+        setMediaError(!livekit && e instanceof Error ? e.message : "Could not connect audio.");
       }
     })();
 
     return () => {
-      cancelled = true;
+      if (activeCallRef.current === callId) void teardown();
     };
-  }, [callId, joinable, startKiroPlayer]);
+  }, [callId, joinable, startKiroPlayer, clearRemoteAudio, teardown]);
 
   useEffect(() => {
-    if (!activeCallRef.current) return;
-    if (!callId || TERMINAL_CALL.has(callStatus) || !shouldJoin) {
-      void teardown().then(() => setMediaState("idle"));
+    if (!joinable) {
+      setMediaState("idle");
       mutedRef.current = false;
       setMuted(false);
     }
-  }, [callId, callStatus, shouldJoin, teardown]);
-
-  useEffect(() => () => void teardown(), [teardown]);
+  }, [joinable]);
 
   const toggleMute = useCallback(() => {
-    const next = !muted;
+    const next = !mutedRef.current;
     mutedRef.current = next;
+    livekitRef.current?.setMuted(next);
     if (localStreamRef.current) {
       for (const track of localStreamRef.current.getAudioTracks()) track.enabled = !next;
     }
     setMuted(next);
-  }, [muted]);
+  }, []);
 
   const unlockAudio = useCallback(() => {
     void remoteAudioElRef.current?.play().catch(() => {});
@@ -568,7 +648,6 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
   const active = !!meId && activeFor.includes(meId);
   const override = wantOverride && wantOverride.callId === callId ? wantOverride.on : null;
   const enabled = override ?? serverEnabled;
-  const bothConsented = !!call?.patient_consent && !!call?.staff_consent;
   const available = !!callId && !!meId && LIVE.has(callStatus) && (bothConsented || enabled);
   diag.current = { enabled, active };
 
@@ -578,7 +657,12 @@ export function useCallMedia(call: Call | null, shouldJoin: boolean, opts: CallM
     }
   }, [wantOverride, callId, serverEnabled, interpBusy]);
 
-  const targetVolume = active && enabled ? originalVolume : 1;
+  const hearInterpreter = active && enabled && bothConsented;
+  useEffect(() => {
+    if (!hearInterpreter) kiroPlayerRef.current?.flush();
+  }, [hearInterpreter]);
+
+  const targetVolume = hearInterpreter ? originalVolume : 1;
   useEffect(() => {
     humanVolume.current = targetVolume;
     if (remoteAudioElRef.current) remoteAudioElRef.current.volume = targetVolume;

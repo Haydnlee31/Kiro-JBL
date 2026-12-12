@@ -29,21 +29,7 @@
     transition: transform 400ms cubic-bezier(.2, .75, .25, 1);
   }
 
-  .avatar[data-state="listening"] .sprout {
-    transform: rotate(-4deg);
-  }
-
   .avatar[data-state="thinking"] .sprout {
     transform: rotate(5deg);
-  }
-
-  .avatar[data-state="speaking"] .sprout {
-    animation: speak 900ms ease-in-out infinite;
-  }
-
-  @keyframes speak {
-    0%, 100% { transform: translateY(0) rotate(-1deg); }
-    34% { transform: translateY(-2.5%) rotate(1.5deg); }
-    70% { transform: translateY(-.5%) rotate(0deg); }
   }
 }

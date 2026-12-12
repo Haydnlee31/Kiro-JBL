@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-from conftest import mark_online
+from conftest import allow_captions, mark_online
 
 from kiro_api import tasks
 from kiro_api.ai import adapters
@@ -206,6 +206,7 @@ async def _ended_call_with_segments(lin, aisha, conv):
     await mark_online("nurse.aisha@demo.kiro")
     call = (await lin.post(f"/v1/conversations/{conv['id']}/calls", {})).json()
     call = (await aisha.post(f"/v1/calls/{call['id']}/accept", {"expected_version": call["version"]})).json()
+    await allow_captions(call["id"], lin, aisha)
     from kiro_api.domain import transcripts as T
     cid = uuid.UUID(call["id"])
     s1 = await T.open_segment(cid, uuid.UUID(lin.me["id"]), "patient", None, "zh", "test")

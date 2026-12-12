@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kiro API",
-    "description": "Human-to-human multilingual nurse calling with reviewed AI assistance. Synthetic data only.",
+    "description": "Multilingual clinic messaging and human calls with reviewed AI assistance.",
     "version": "0.1.0"
   },
   "paths": {
@@ -18,6 +18,192 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/options": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sign In Options",
+        "operationId": "sign_in_options_v1_auth_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInOptions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/demo": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Demo Login",
+        "operationId": "demo_login_v1_auth_demo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/practice": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start Practice",
+        "operationId": "start_practice_v1_auth_practice_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/practice/switch": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Switch Practice",
+        "operationId": "switch_practice_v1_auth_practice_switch_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/practice/pair": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Pair Practice",
+        "operationId": "pair_practice_v1_auth_practice_pair_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticePair"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/practice/join": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Join Practice",
+        "operationId": "join_practice_v1_auth_practice_join_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeJoin"
               }
             }
           },
@@ -216,6 +402,66 @@
         }
       }
     },
+    "/v1/settings/ai-provider": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Provider Options",
+        "operationId": "provider_options_v1_settings_ai_provider_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOptions"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Set Provider",
+        "operationId": "set_provider_v1_settings_ai_provider_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOptions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/status": {
       "get": {
         "tags": [
@@ -231,128 +477,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ServiceStatus"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/voice": {
-      "get": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Get My Voice",
-        "operationId": "get_my_voice_v1_me_voice_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MyVoiceOut"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Delete My Voice",
-        "operationId": "delete_my_voice_v1_me_voice_delete",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MyVoiceOut"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/voice/replicate": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Replicate My Voice",
-        "description": "Clone the signed-in user's own voice via Gemini Voice Replication for cross-lingual live call translation.",
-        "operationId": "replicate_my_voice_v1_me_voice_replicate_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReplicateVoiceRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MyVoiceOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/me/voice/preview": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Preview My Voice",
-        "operationId": "preview_my_voice_v1_me_voice_preview_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PreviewVoiceRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              },
-              "audio/wav": {}
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1034,7 +1158,7 @@
           "calls"
         ],
         "summary": "Media Token",
-        "description": "Short-lived HMAC token scoped to this call's room and this participant for Firebase WebRTC + WebSocket assist.",
+        "description": "Issue separate credentials for the Kiro socket and, when selected, the LiveKit room.",
         "operationId": "media_token_v1_calls__call_id__media_token_post",
         "parameters": [
           {
@@ -2558,7 +2682,7 @@
           "misc"
         ],
         "summary": "Speech",
-        "description": "Synthetic read-aloud of the exact text of an approved/sent message via Gemini 3.8 TTS (WAV).",
+        "description": "Read an approved clinic message without persisting a second copy as audio.",
         "operationId": "speech_v1_messages__message_id__speech_post",
         "parameters": [
           {
@@ -3797,59 +3921,6 @@
         }
       }
     },
-    "/v1/family/agents/{agent_id}/voice-consent": {
-      "post": {
-        "tags": [
-          "family"
-        ],
-        "summary": "Voice Consent",
-        "operationId": "voice_consent_v1_family_agents__agent_id__voice_consent_post",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Agent Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FamilyVoiceConsent"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FamilyAgentOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/family/links/{link_id}/shared": {
       "get": {
         "tags": [
@@ -3975,267 +4046,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/family/voice-capabilities": {
-      "get": {
-        "tags": [
-          "family voice"
-        ],
-        "summary": "Capabilities",
-        "operationId": "capabilities_v1_family_voice_capabilities_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceCapabilities"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/family/agents/{agent_id}/voice/enroll": {
-      "post": {
-        "tags": [
-          "family voice"
-        ],
-        "summary": "Enroll",
-        "operationId": "enroll_v1_family_agents__agent_id__voice_enroll_post",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Agent Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoiceEnrollment"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/family/agents/{agent_id}/voice/preview": {
-      "post": {
-        "tags": [
-          "family voice"
-        ],
-        "summary": "Preview",
-        "operationId": "preview_v1_family_agents__agent_id__voice_preview_post",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Agent Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/PreviewLanguage"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Req"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "audio/wav": {}
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/family/agents/{agent_id}/voice/resume": {
-      "post": {
-        "tags": [
-          "family voice"
-        ],
-        "summary": "Resume",
-        "operationId": "resume_v1_family_agents__agent_id__voice_resume_post",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Agent Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FamilyVersion"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/family/agents/{agent_id}/voice/pause": {
-      "post": {
-        "tags": [
-          "family voice"
-        ],
-        "summary": "Pause",
-        "operationId": "pause_v1_family_agents__agent_id__voice_pause_post",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Agent Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FamilyVersion"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/family/agents/{agent_id}/voice": {
-      "delete": {
-        "tags": [
-          "family voice"
-        ],
-        "summary": "Delete Voice",
-        "operationId": "delete_voice_v1_family_agents__agent_id__voice_delete",
-        "parameters": [
-          {
-            "name": "agent_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Agent Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FamilyVersion"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -6714,6 +6524,54 @@
         "type": "object",
         "title": "CreateSummaryDraftRequest"
       },
+      "DemoAccount": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "patient",
+              "nurse",
+              "doctor",
+              "caregiver"
+            ],
+            "title": "Role"
+          },
+          "ui_language": {
+            "type": "string",
+            "title": "Ui Language"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "display_name",
+          "role",
+          "ui_language"
+        ],
+        "title": "DemoAccount"
+      },
+      "DemoLoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "DemoLoginRequest"
+      },
       "DemoSignInOptions": {
         "properties": {
           "family_example": {
@@ -7308,45 +7166,6 @@
             "type": "boolean",
             "title": "Enabled"
           },
-          "patient_voice_consent": {
-            "type": "boolean",
-            "title": "Patient Voice Consent"
-          },
-          "voice_status": {
-            "type": "string",
-            "enum": [
-              "none",
-              "enrolling",
-              "ready",
-              "paused",
-              "deleting",
-              "deleted"
-            ],
-            "title": "Voice Status"
-          },
-          "voice_kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "sample",
-                  "personal"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voice Kind"
-          },
-          "voice_can_resume": {
-            "type": "boolean",
-            "title": "Voice Can Resume"
-          },
-          "voice_version": {
-            "type": "integer",
-            "title": "Voice Version"
-          },
           "version": {
             "type": "integer",
             "title": "Version"
@@ -7359,11 +7178,6 @@
           "name",
           "caregiver_name",
           "enabled",
-          "patient_voice_consent",
-          "voice_status",
-          "voice_kind",
-          "voice_can_resume",
-          "voice_version",
           "version"
         ],
         "title": "FamilyAgentOut"
@@ -7539,11 +7353,6 @@
       },
       "FamilyHomeOut": {
         "properties": {
-          "pending_voice_deletions": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Pending Voice Deletions"
-          },
           "links": {
             "items": {
               "$ref": "#/components/schemas/FamilyLinkOut"
@@ -7587,7 +7396,6 @@
         },
         "type": "object",
         "required": [
-          "pending_voice_deletions",
           "links",
           "agents",
           "invitations",
@@ -8022,26 +7830,6 @@
         ],
         "title": "FamilyVersion"
       },
-      "FamilyVoiceConsent": {
-        "properties": {
-          "expected_version": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Expected Version"
-          },
-          "allow": {
-            "type": "boolean",
-            "title": "Allow"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "expected_version",
-          "allow"
-        ],
-        "title": "FamilyVoiceConsent"
-      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -8214,14 +8002,45 @@
         ],
         "title": "LanguageCapability"
       },
+      "LiveKitMedia": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "identity": {
+            "type": "string",
+            "enum": [
+              "caller",
+              "callee"
+            ],
+            "title": "Identity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "token",
+          "identity"
+        ],
+        "title": "LiveKitMedia"
+      },
       "LoginRequest": {
         "properties": {
           "email": {
             "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
             "title": "Email"
           },
           "password": {
             "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
             "title": "Password"
           }
         },
@@ -8347,6 +8166,30 @@
           "csrf_token": {
             "type": "string",
             "title": "Csrf Token"
+          },
+          "session_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Expires At"
+          },
+          "practice_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Practice Expires At"
           }
         },
         "type": "object",
@@ -8382,6 +8225,39 @@
           "expires_in_s": {
             "type": "integer",
             "title": "Expires In S"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "webrtc",
+              "livekit"
+            ],
+            "title": "Provider",
+            "default": "webrtc"
+          },
+          "livekit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveKitMedia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ice_servers": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TurnServer"
+                },
+                {
+                  "$ref": "#/components/schemas/StunServer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Ice Servers"
           }
         },
         "type": "object",
@@ -8599,35 +8475,6 @@
           "next_before"
         ],
         "title": "MessagePage"
-      },
-      "MyVoiceOut": {
-        "properties": {
-          "has_voice": {
-            "type": "boolean",
-            "title": "Has Voice"
-          },
-          "voice_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voice Id"
-          },
-          "live_available": {
-            "type": "boolean",
-            "title": "Live Available"
-          }
-        },
-        "type": "object",
-        "required": [
-          "has_voice",
-          "live_available"
-        ],
-        "title": "MyVoiceOut"
       },
       "NudgeCreatedPayload": {
         "properties": {
@@ -9093,6 +8940,76 @@
         ],
         "title": "PersonRef"
       },
+      "PracticeJoin": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "PracticeJoin"
+      },
+      "PracticePair": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "patient",
+              "nurse"
+            ],
+            "title": "Role"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "role",
+          "expires_at"
+        ],
+        "title": "PracticePair"
+      },
+      "PracticeStart": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "patient",
+              "nurse"
+            ],
+            "title": "Role"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "ms",
+              "en",
+              "zh"
+            ],
+            "title": "Language",
+            "default": "en"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "title": "PracticeStart"
+      },
       "PreferencesRequest": {
         "properties": {
           "preferred_language": {
@@ -9106,41 +9023,66 @@
         ],
         "title": "PreferencesRequest"
       },
-      "PreviewLanguage": {
+      "ProviderOptions": {
         "properties": {
-          "language": {
+          "active": {
             "type": "string",
             "enum": [
-              "en",
-              "zh"
+              "gemini",
+              "openai"
             ],
-            "title": "Language",
-            "default": "en"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "PreviewLanguage"
-      },
-      "PreviewVoiceRequest": {
-        "properties": {
-          "text": {
-            "type": "string",
-            "maxLength": 300,
-            "minLength": 1,
-            "title": "Text"
+            "title": "Active"
           },
-          "language": {
+          "default": {
             "type": "string",
-            "title": "Language",
-            "default": "en"
+            "enum": [
+              "gemini",
+              "openai"
+            ],
+            "title": "Default"
+          },
+          "configured": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "gemini",
+                "openai"
+              ]
+            },
+            "type": "array",
+            "title": "Configured"
+          },
+          "overridden": {
+            "type": "boolean",
+            "title": "Overridden"
           }
         },
         "type": "object",
         "required": [
-          "text"
+          "active",
+          "default",
+          "configured",
+          "overridden"
         ],
-        "title": "PreviewVoiceRequest"
+        "title": "ProviderOptions"
+      },
+      "ProviderSelection": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "gemini",
+              "openai",
+              "default"
+            ],
+            "title": "Provider"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider"
+        ],
+        "title": "ProviderSelection"
       },
       "ReadbackOut": {
         "properties": {
@@ -9607,26 +9549,6 @@
         ],
         "title": "ReminderUpdatedPayload"
       },
-      "ReplicateVoiceRequest": {
-        "properties": {
-          "source_audio_b64": {
-            "type": "string",
-            "minLength": 100,
-            "title": "Source Audio B64"
-          },
-          "consent_audio_b64": {
-            "type": "string",
-            "minLength": 100,
-            "title": "Consent Audio B64"
-          }
-        },
-        "type": "object",
-        "required": [
-          "source_audio_b64",
-          "consent_audio_b64"
-        ],
-        "title": "ReplicateVoiceRequest"
-      },
       "SegmentCorrectionRequest": {
         "properties": {
           "expected_revision": {
@@ -9889,6 +9811,32 @@
         ],
         "title": "ServiceStatusChangedPayload"
       },
+      "SignInOptions": {
+        "properties": {
+          "practice": {
+            "type": "boolean",
+            "title": "Practice"
+          },
+          "caregiver_signup": {
+            "type": "boolean",
+            "title": "Caregiver Signup"
+          },
+          "demo_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/DemoAccount"
+            },
+            "type": "array",
+            "title": "Demo Accounts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "practice",
+          "caregiver_signup",
+          "demo_accounts"
+        ],
+        "title": "SignInOptions"
+      },
       "SlotOut": {
         "properties": {
           "id": {
@@ -9993,11 +9941,6 @@
             "title": "Acknowledge Ai",
             "default": false
           },
-          "use_family_voice": {
-            "type": "boolean",
-            "title": "Use Family Voice",
-            "default": false
-          },
           "mode": {
             "type": "string",
             "enum": [
@@ -10010,6 +9953,22 @@
         },
         "type": "object",
         "title": "StartCompanionRequest"
+      },
+      "StunServer": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Urls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "urls"
+        ],
+        "title": "StunServer"
       },
       "SuggestionOut": {
         "properties": {
@@ -10729,6 +10688,32 @@
         ],
         "title": "TranslationUpdatedPayload"
       },
+      "TurnServer": {
+        "properties": {
+          "urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Urls"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "credential": {
+            "type": "string",
+            "title": "Credential"
+          }
+        },
+        "type": "object",
+        "required": [
+          "urls",
+          "username",
+          "credential"
+        ],
+        "title": "TurnServer"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -10768,73 +10753,6 @@
           "type"
         ],
         "title": "ValidationError"
-      },
-      "VoiceCapabilities": {
-        "properties": {
-          "mode": {
-            "type": "string",
-            "enum": [
-              "live",
-              "fixture",
-              "unavailable"
-            ],
-            "title": "Mode"
-          }
-        },
-        "type": "object",
-        "required": [
-          "mode"
-        ],
-        "title": "VoiceCapabilities"
-      },
-      "VoiceEnrollment": {
-        "properties": {
-          "expected_version": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Expected Version"
-          },
-          "consent": {
-            "type": "boolean",
-            "const": true,
-            "title": "Consent"
-          },
-          "use_fixture": {
-            "type": "boolean",
-            "title": "Use Fixture",
-            "default": false
-          },
-          "audio_wav_base64": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 3845464,
-                "format": "password",
-                "writeOnly": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Audio Wav Base64"
-          },
-          "language": {
-            "type": "string",
-            "enum": [
-              "en",
-              "zh"
-            ],
-            "title": "Language",
-            "default": "en"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "expected_version",
-          "consent"
-        ],
-        "title": "VoiceEnrollment"
       },
       "WellbeingOut": {
         "properties": {

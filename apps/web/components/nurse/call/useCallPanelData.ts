@@ -11,6 +11,7 @@ import { sortedMessages, sortedSuggestions, type ConvState } from "@/lib/store";
 export type CallReason = { text: string; original: string | null; originalLanguage: string | null; at: string; source: "callback" | "message" };
 
 export type CallPanelData = {
+  canSchedule?: boolean;
   patientName: string;
   ctx: PatientContext | null;
   wellbeing: Wellbeing | null;
@@ -47,6 +48,7 @@ export function callReason(c: ConvState): CallReason | null {
 }
 
 export function useCallPanelData({
+  canSchedule,
   conv,
   convState,
   callId,
@@ -55,6 +57,7 @@ export function useCallPanelData({
   onInsights,
   onSuggestions,
 }: {
+  canSchedule: boolean;
   conv: Conversation | null;
   convState: ConvState | null;
   callId: string | null;
@@ -90,11 +93,11 @@ export function useCallPanelData({
     if (!convId || !callId) return;
     let live = true;
     api.insights(convId).then((x) => live && onInsights(x)).catch(() => {});
-    api.suggestions(convId).then((xs) => live && onSuggestions(convId, xs)).catch(() => {});
+    if (canSchedule) api.suggestions(convId).then((xs) => live && onSuggestions(convId, xs)).catch(() => {});
     return () => {
       live = false;
     };
-  }, [convId, callId, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [convId, callId, reloadKey, canSchedule]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!conv || !convState) return null;
   // Live check-ins and alerts arrive through the stream: merge them over the fetched snapshot.
@@ -111,7 +114,8 @@ export function useCallPanelData({
     wellbeing: merged,
     reason: callReason(convState),
     insights: convState.insights,
-    suggestions: sortedSuggestions(convState),
+    canSchedule,
+    suggestions: canSchedule ? sortedSuggestions(convState) : [],
     onSuggestion,
   };
 }

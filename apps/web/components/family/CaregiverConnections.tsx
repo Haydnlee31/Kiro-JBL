@@ -190,8 +190,8 @@ function Disconnect({
         {pending
           ? t("A new invitation will be needed to connect later.", "如需重新关联，之后需要新的邀请。")
           : t(
-              "Family sharing and this companion stop immediately. Kiro will delete its family voice.",
-              "家属分享与此助手将立即停止，Kiro 将删除关联的声音。",
+              "Family sharing and this companion stop immediately.",
+              "家属分享与此助手将立即停止。",
             )}
       </p>
       {err && <Notice tone="danger">{err}</Notice>}

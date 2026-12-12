@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
-from conftest import mark_online
+from conftest import allow_captions, mark_online
 
 from kiro_api.ai import adapters
 from kiro_api.ai.adapters import MockDrafter, MockSummarizer, TextAI, TranslationResult
@@ -22,6 +23,16 @@ from kiro_api.domain import transcripts as T
     ("每天吃两粒", "Take 2 tablets every day", []),
     ("每天吃两粒", "Take 3 tablets every day", ["number_mismatch"]),
     ("星期四下午三点", "Thursday at 3 pm", []),
+    ("星期四下午三点", "Thursday at 15:00", []),
+    ("下午三点半", "3:30 p.m.", []),
+    ("上午九点零五分", "9:05 AM", []),
+    ("上午九点", "9 pm", ["number_mismatch"]),
+    ("下午三点半", "3:20 pm", ["number_mismatch"]),
+    ("十四个苹果。", "Two apples.", ["number_mismatch"]),
+    ("下午两点带十四个苹果", "Bring 14 apples at 2 pm", []),
+    ("下午两点带十四个苹果", "Bring 2 apples at 14:00", ["number_mismatch"]),
+    ("零", "none available", ["number_mismatch", "negation_mismatch"]),
+    ("二零二六年", "2026", []),
     ("星期四下午三点", "Tuesday at 3 pm", ["number_mismatch"]),
     ("十二月三号", "December 3", []),
     ("十二月三号", "November 3", ["number_mismatch"]),
@@ -31,6 +42,7 @@ from kiro_api.domain import transcripts as T
 ])
 def test_L03_crosscheck(src, tgt, reasons):
     assert crosscheck(src, "zh", tgt, "en") == reasons
+    assert crosscheck(tgt, "en", src, "zh") == reasons
 
 
 class FlakyTranslator:
@@ -53,7 +65,38 @@ async def _call(login):
     conv = (await lin.get("/v1/conversations")).json()[0]
     call = (await lin.post(f"/v1/conversations/{conv['id']}/calls", {})).json()
     call = (await aisha.post(f"/v1/calls/{call['id']}/accept", {"expected_version": call["version"]})).json()
+    await allow_captions(call["id"], lin, aisha)
     return lin, aisha, conv, uuid.UUID(call["id"])
+
+
+async def test_withdrawal_rejects_partial_and_late_captions_even_after_reconsent(login):
+    patient, nurse, _, call_id = await _call(login)
+    path = f"/v1/calls/{call_id}"
+    initial = (await patient.get(path)).json()["version"]
+    speaker = uuid.UUID(patient.me["id"])
+    segment = await T.open_segment(call_id, speaker, "patient", None, "zh", "test", capture_version=initial)
+    assert await T.update_partial(segment, "uncommitted")
+    await nurse.post(path + "/transcription-consent", {"consent": False})
+    assert await T.open_segment(call_id, speaker, "patient", None, "zh", "test") is None
+    await nurse.post(path + "/transcription-consent", {"consent": True})
+    assert not await T.update_partial(segment, "late text")
+    assert not await T.finalize_segment(segment, "late final")
+    assert not await T.batch_capture_permitted(call_id, initial)
+    assert await T.open_segment(call_id, speaker, "patient", None, "zh", "test", capture_version=initial) is None
+    assert await T.open_segment(call_id, speaker, "patient", None, "zh", "test") is not None
+    assert "uncommitted" not in (await patient.get(path + "/transcript")).text
+
+
+@pytest.mark.parametrize("clarification,spans", [(True, []), (False, ["unclear word"])])
+async def test_flagged_translation_is_never_spoken(login, monkeypatch, clarification, spans):
+    patient, _, _, call_id = await _call(login)
+    segment = await T.open_segment(call_id, uuid.UUID(patient.me["id"]), "patient", None, "zh", "test")
+    assert await T.finalize_segment(segment, "下午好")
+    result = TranslationResult("Good afternoon", "zh", "en", uncertain_spans=spans, clarification_needed=clarification)
+    monkeypatch.setattr(T, "translate_checked", AsyncMock(return_value=result))
+    play = AsyncMock()
+    await T.translate_segment(segment, on_ready=play)
+    play.assert_not_awaited()
 
 
 async def test_L02_ordering_duplicates_and_stale_translation(login):
@@ -110,7 +153,7 @@ async def test_partial_captions_are_provisional_and_gap_markers(login):
 async def test_M01_missing_credentials_are_explicit(monkeypatch):
     from kiro_api.config import Settings
 
-    s = Settings(ai_mode="live", openai_api_key="")
+    s = Settings(ai_mode="live", ai_provider="openai", openai_api_key="")
     ai = adapters.text_ai(s)
     assert "missing" in ai.detail.lower()
     with pytest.raises(adapters.AIUnavailable):
@@ -125,7 +168,7 @@ async def test_M01_draft_fails_visibly_without_provider(login):
     lin, aisha = await login("lin"), await login("aisha")
     conv = (await lin.get("/v1/conversations")).json()[0]
     from kiro_api.config import Settings
-    adapters.set_override(adapters.text_ai(Settings(ai_mode="live", openai_api_key="")))
+    adapters.set_override(adapters.text_ai(Settings(ai_mode="live", ai_provider="openai", openai_api_key="")))
     d = (await aisha.post(f"/v1/conversations/{conv['id']}/drafts", {})).json()
     from kiro_api import tasks
     await tasks.drain()

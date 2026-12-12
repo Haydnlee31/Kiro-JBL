@@ -293,7 +293,7 @@ function LiveBody(p: CallScreenProps & { captionsOn: boolean }) {
             size="lg"
             labelPosition="start"
             checked={!!myConsent}
-            disabled={consentBusy || !p.captionsAllowed}
+            disabled={consentBusy || (!p.captionsAllowed && !myConsent)}
             testId="caption-consent"
             onChange={(v) => void setConsent(v)}
             label={
@@ -305,12 +305,12 @@ function LiveBody(p: CallScreenProps & { captionsOn: boolean }) {
             description={
               <span className="text-[15px] text-ink-2">
                 {!p.captionsAllowed
-                  ? t("Not available in your language yet. The call works as usual.", "您的语言暂时不支持字幕。通话照常进行。")
+                  ? t("Not available for this call. You can keep talking.", "本次通话不支持字幕。通话照常进行。")
                   : myConsent && !otherConsent
                     ? otherConsent === false
                       ? t(`${other.display_name} turned captions off.`, `${other.display_name}关闭了字幕。`)
                       : t(`Starts when ${other.display_name} turns it on too.`, `${other.display_name}也打开后就会开始。`)
-                    : t("Turn on captions to allow transcription. Captions are saved after both people agree. Audio is not saved.", "开启字幕即表示您同意转录。双方同意后，系统会保存字幕，但不会保存音频。")}
+                    : t("If you both agree, AI processes your voices. Kiro saves captions, not audio. Check important details together.", "双方同意后，AI 会处理通话语音。Kiro 只保存字幕，不保存录音。请一起核对重要信息。")}
               </span>
             }
           />
@@ -363,8 +363,8 @@ function LiveBody(p: CallScreenProps & { captionsOn: boolean }) {
             <b id="listen-nudge-title">{t("Hard to follow?", "听不太清楚？")}</b>
             <p>
               {t(
-                `Kiro can read ${other.display_name}'s words to you in your language, right after they say them.`,
-                `${other.display_name}每说完一句，Kiro 可以马上用您的语言读给您听。`,
+                `Kiro can read ${other.display_name}'s words in your language using an AI voice.`,
+                `Kiro 可以用 AI 合成的声音，以您的语言读出${other.display_name}说的话。`,
               )}
             </p>
             <div className={styles.nudgeActions}>

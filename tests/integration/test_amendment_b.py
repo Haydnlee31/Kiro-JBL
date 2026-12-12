@@ -6,7 +6,7 @@ import uuid
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
-from conftest import mark_online
+from conftest import allow_captions, mark_online
 from kiro_api.ai import adapters
 from kiro_api.ai.adapters import MockDrafter, MockSummarizer, TextAI, TranslationResult, UnavailableAdapter
 from kiro_api.db import session_scope
@@ -153,6 +153,7 @@ async def test_call_segment_creates_suggestion(login, drain):
     conv = await _conv(lin)
     call = (await lin.post(f"/v1/conversations/{conv['id']}/calls", {})).json()
     call = (await aisha.post(f"/v1/calls/{call['id']}/accept", {"expected_version": call["version"]})).json()
+    await allow_captions(call["id"], lin, aisha)
     adapters.set_override(TextAI(DictTranslator({"我想改到星期四下午": "I'd like to change it to Thursday afternoon"}),
                                  MockDrafter(), MockSummarizer(), UnavailableAdapter("x"), "live", "test"))
     s = await T.open_segment(uuid.UUID(call["id"]), uuid.UUID(lin.me["id"]), "patient", None, "zh", "test")

@@ -56,6 +56,7 @@ from ..models import (
 )
 from ..serial import alert_out, checkin_out, nudge_out, session_out, turn_out
 from . import family_sessions as family
+from .practice import active_workspace
 
 log = logging.getLogger("kiro.companion")
 
@@ -241,13 +242,15 @@ def standard_voice_info(language: str, settings: Settings) -> CompanionVoiceInfo
     def unavailable(detail: str) -> CompanionVoiceInfo:
         return CompanionVoiceInfo(available=False, provider_label=None, detail=detail)
 
+    if settings.app_env == "practice":
+        return unavailable("Practice uses text chat only. Kiro does not listen to your microphone.")
     if not settings.media_configured:
         return unavailable("Voice is not configured on this server; text chat works.")
     if settings.ai_mode == "mock":
         return CompanionVoiceInfo(available=True, provider_label=None, detail="Kiro replies in text here.")
     voice = companion_voice(settings, language)
     if voice is None:
-        return unavailable("No Gemini voice is configured for this language. You can use text chat.")
+        return unavailable("Voice is unavailable for this language. You can use text chat.")
     return CompanionVoiceInfo(
         available=True,
         provider_label=voice.label,
@@ -292,7 +295,7 @@ async def _add_turn(db: AsyncSession, sess: CompanionSession, role: str, text: s
 
 async def start_session(db: AsyncSession, actor: Actor, mode: str, *,
                         family_agent_id: uuid.UUID | None = None, acknowledge_ai: bool = False,
-                        use_family_voice: bool = False, expected_link_version: int | None = None,
+                        expected_link_version: int | None = None,
                         expected_agent_version: int | None = None) -> tuple[CompanionSession, list[CompanionTurn]]:
     s = get_settings()
     if actor.role != "patient":
@@ -320,25 +323,20 @@ async def start_session(db: AsyncSession, actor: Actor, mode: str, *,
             raise conflict("family_disclosure_changed", "The family companion settings changed. Review them again.")
         if not acknowledge_ai:
             raise AppError(422, "acknowledgement_required", "Please confirm you understand this is an AI companion.")
-        if mode == "voice" and (not use_family_voice or not agent.patient_voice_consent):
-            raise conflict("family_voice_consent_required", "Choose text chat or allow this family voice first.")
+        if mode != "text":
+            raise AppError(422, "family_text_only", "Choose text chat for a family companion.")
     else:
         profile = await get_profile(db, patient.id)
         if not profile.enabled:
             raise conflict("companion_not_enabled", "Turn on Kiro Companion first.")
     voice_unavailable = False
-    if agent is not None and mode == "voice":
-        from ..ai.inworld import family_voice
-        if (patient.preferred_language == "ms" or not family.voice_permitted(agent) or not s.media_configured or not s.live_ai_configured
-                or family_voice(agent.provider_voice_id, s) is None):
-            mode, voice_unavailable = "text", True
     existing = (await db.execute(select(CompanionSession).where(CompanionSession.patient_id == patient.id,
                                                                 CompanionSession.status == "active")
                                  .with_for_update())).scalar_one_or_none()
     if existing is not None:
         if (existing.user_id != actor.id or existing.family_agent_id != family_agent_id
             or (agent is not None and (existing.family_link_id != link.id or existing.caregiver_id != link.caregiver_id
-                or existing.mode != mode or (mode == "voice" and existing.family_voice_version != agent.voice_version)))):
+                or existing.mode != mode))):
             raise conflict("different_companion_active", "Finish your current conversation before starting this one.")
         turns = (await db.execute(select(CompanionTurn).where(CompanionTurn.session_id == existing.id)
                                   .order_by(CompanionTurn.seq))).scalars().all()
@@ -353,7 +351,6 @@ async def start_session(db: AsyncSession, actor: Actor, mode: str, *,
         family_link_id=link.id if link else None, family_agent_id=family_agent_id,
         caregiver_id=link.caregiver_id if link else None,
         family_grants={k: link.grant_epochs[k] for k, yes in link.grants.items() if yes and k in link.grant_epochs} if link else {},
-        family_voice_version=agent.voice_version if agent and mode == "voice" else None,
         room_name=f"companion-{sid}", language=lang,
         voice_status="starting" if mode == "voice" else ("unavailable" if voice_unavailable else "off"),
         activity="idle", next_seq=1, started_at=await now(db), last_activity_at=await now(db), version=1,
@@ -371,9 +368,6 @@ async def start_session(db: AsyncSession, actor: Actor, mode: str, *,
     if agent:
         if lang == "ms":
             greeting = f"Saya teman AI yang dicipta oleh {caregiver_name}. Kita berbual melalui teks. Apa khabar?"
-        elif mode == "voice":
-            greeting = (f"我是使用{caregiver_name}声音的人工智能伙伴。今天过得怎么样？" if zh(lang) else
-                        f"I’m an AI companion using {caregiver_name}’s voice. How is your day going?")
         else:
             greeting = (f"我是{caregiver_name}创建的人工智能伙伴。我们正在文字聊天。今天过得怎么样？" if zh(lang) else
                         f"I’m an AI companion created by {caregiver_name}. We’re chatting by text. How is your day going?")
@@ -386,7 +380,7 @@ async def start_session(db: AsyncSession, actor: Actor, mode: str, *,
 def _retire_companion_room(db: AsyncSession, room_name: str) -> None:
     # NOTIFY from emit_session wakes the supervisor. Retire the room even if that worker
     # is offline. A rolled-back transaction must leave the current participants connected.
-    from ..routers.calls import _delete_room
+    from ..rtc import rtc_hub
     from ..tasks import spawn
 
     rooms = db.info.setdefault("retire_companion_rooms", set())
@@ -395,7 +389,7 @@ def _retire_companion_room(db: AsyncSession, room_name: str) -> None:
 
         def close_rooms(_session):
             for room in tuple(rooms):
-                spawn(_delete_room(room, grace_s=0))
+                spawn(rtc_hub.retire_room(room))
             rooms.clear()
 
         event.listen(db.sync_session, "after_commit", close_rooms, once=True)
@@ -413,7 +407,7 @@ async def end_session(db: AsyncSession, sess: CompanionSession, reason: str) -> 
     if sess.family_link_id:
         from .family import notify_family
         await notify_family(db, sess.family_link_id, patient_only=True)
-    if sess.mode == "voice" and (sess.family_agent_id or reason == "human_call"):
+    if sess.mode == "voice":
         _retire_companion_room(db, sess.room_name)
     return sess
 
@@ -428,7 +422,7 @@ async def handoff_to_human(db: AsyncSession, patient_id: uuid.UUID) -> None:
 
 
 async def end_family_sessions(db: AsyncSession, *, reason: str, link_id: uuid.UUID | None = None,
-                              agent_id: uuid.UUID | None = None, voice_only: bool = False) -> None:
+                              agent_id: uuid.UUID | None = None) -> None:
     if link_id is None and agent_id is None:
         raise ValueError("A family link or agent is required.")
     q = select(CompanionSession).where(CompanionSession.family_agent_id.is_not(None),
@@ -437,8 +431,6 @@ async def end_family_sessions(db: AsyncSession, *, reason: str, link_id: uuid.UU
         q = q.where(CompanionSession.family_link_id == link_id)
     if agent_id is not None:
         q = q.where(CompanionSession.family_agent_id == agent_id)
-    if voice_only:
-        q = q.where(CompanionSession.mode == "voice")
     for sess in (await db.execute(q.with_for_update())).scalars():
         await end_session(db, sess, reason)
 
@@ -448,23 +440,9 @@ async def permitted_turn(db: AsyncSession, sess: CompanionSession | None, source
         return False
     if sess.family_agent_id is None:
         return True
-    if source == "voice" and sess.mode != "voice":
+    if source != "text" or sess.mode != "text":
         return False
-    return await family.active_agent(db, sess.id, voice=sess.mode == "voice") is not None
-
-
-async def family_voice_unavailable(session_id: uuid.UUID) -> None:
-    """On a synthesis/recognition failure, close the microphone path and let the patient type."""
-    async with session_scope() as db:
-        sess = (await db.execute(select(CompanionSession).where(CompanionSession.id == session_id)
-                                 .with_for_update())).scalar_one_or_none()
-        if not sess or not sess.family_agent_id or sess.status != "active" or sess.mode != "voice":
-            return
-        sess.mode, sess.voice_status, sess.activity = "text", "unavailable", "idle"
-        sess.version += 1
-        await db.flush()
-        await emit_session(db, sess)
-        _retire_companion_room(db, sess.room_name)
+    return await family.active_agent(db, sess.id) is not None
 
 
 async def set_activity(session_id: uuid.UUID, activity: str | None = None, voice_status: str | None = None) -> None:
@@ -736,8 +714,10 @@ async def nudge_tick() -> int:
         return 0
     made = 0
     async with session_scope() as db:
-        profiles = (await db.execute(select(CompanionProfile).where(CompanionProfile.enabled.is_(True),
-                                                                    CompanionProfile.nudges_enabled.is_(True)))).scalars().all()
+        profiles = (await db.scalars(select(CompanionProfile).where(
+            CompanionProfile.enabled.is_(True), CompanionProfile.nudges_enabled.is_(True),
+            active_workspace(Patient, CompanionProfile.patient_id),
+        ))).all()
         for p in profiles:
             patient = await db.get(Patient, p.patient_id)
             ln = await local_now(db, patient)
@@ -766,7 +746,9 @@ async def trend_tick() -> int:
     """Deterministic, explainable trend rules over the last few check-ins -> review alerts (one per rule per day)."""
     made = 0
     async with session_scope() as db:
-        profiles = (await db.execute(select(CompanionProfile).where(CompanionProfile.enabled.is_(True)))).scalars().all()
+        profiles = (await db.scalars(select(CompanionProfile).where(
+            CompanionProfile.enabled.is_(True), active_workspace(Patient, CompanionProfile.patient_id),
+        ))).all()
         for p in profiles:
             patient = await db.get(Patient, p.patient_id)
             today = (await local_now(db, patient)).date()
@@ -802,9 +784,10 @@ async def expire_idle_sessions() -> int:
     n = 0
     async with session_scope() as db:
         cutoff = await now(db) - timedelta(minutes=IDLE_TIMEOUT_MIN)
-        for sess in (await db.execute(select(CompanionSession).where(CompanionSession.status == "active",
-                                                                     CompanionSession.last_activity_at < cutoff)
-                                      .with_for_update(skip_locked=True))).scalars():
+        for sess in (await db.scalars(select(CompanionSession).where(
+            CompanionSession.status == "active", CompanionSession.last_activity_at < cutoff,
+            active_workspace(Patient, CompanionSession.patient_id),
+        ).with_for_update(skip_locked=True))):
             await end_session(db, sess, "idle_timeout")
             n += 1
     return n

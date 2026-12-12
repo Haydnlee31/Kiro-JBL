@@ -17,7 +17,7 @@ import {
   Stethoscope,
   Volume2,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Message, Offer } from "@kiro/contracts";
 import { api, ApiError, newId } from "@/lib/api";
 import { DEFAULT_TZ, appointmentKind, formatClock, isZh } from "@/lib/format";
@@ -72,25 +72,36 @@ function ReadAloud({ message, zh }: { message: Message; zh: boolean }) {
   const [state, setState] = useState<"idle" | "loading" | "playing" | "error">("idle");
   const audio = useRef<HTMLAudioElement | null>(null);
   const t = tr(zh);
+  function stop() {
+    const player = audio.current;
+    audio.current = null;
+    if (!player) return;
+    player.pause();
+    if (player.src) URL.revokeObjectURL(player.src);
+  }
+  useEffect(() => stop, []);
   async function play() {
     if (state === "playing") {
-      audio.current?.pause();
+      stop();
       setState("idle");
       return;
     }
     setState("loading");
+    const player = new Audio();
+    audio.current = player;
     try {
       const blob = await api.speech(message.id);
-      const url = URL.createObjectURL(blob);
-      const a = new Audio(url);
-      audio.current = a;
-      a.onended = () => {
+      if (audio.current !== player) return;
+      player.src = URL.createObjectURL(blob);
+      player.onended = () => {
+        stop();
         setState("idle");
-        URL.revokeObjectURL(url);
       };
-      await a.play();
+      await player.play();
       setState("playing");
     } catch (e) {
+      if (audio.current !== player) return;
+      stop();
       setState("error");
       if (!(e instanceof ApiError)) console.warn("read-aloud failed");
     }
@@ -101,6 +112,8 @@ function ReadAloud({ message, zh }: { message: Message; zh: boolean }) {
         type="button"
         onClick={() => void play()}
         data-testid="read-aloud"
+        disabled={state === "loading"}
+        aria-busy={state === "loading"}
         aria-pressed={state === "playing"}
         className="-ml-2 inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[15px] font-medium text-ink-2 hover:bg-sunken hover:text-ink"
       >
@@ -111,7 +124,7 @@ function ReadAloud({ message, zh }: { message: Message; zh: boolean }) {
         ) : (
           <Volume2 aria-hidden className="size-[18px]" />
         )}
-        {state === "playing" ? t("Stop", "停止") : t("Listen", "朗读")}
+        {state === "playing" ? t("Stop", "停止") : t("Listen · AI voice", "AI 语音朗读")}
       </button>
       {state === "error" && <span className="text-[14px] text-danger">{t("Can't play right now", "暂时无法朗读")}</span>}
     </span>
@@ -156,6 +169,7 @@ function AppointmentCard({ card, zh }: { card: Record<string, unknown>; zh: bool
       <p className={cx("inline-flex items-center gap-1.5 text-[15px] font-semibold", cancelled ? "text-ink-2" : "text-success")}>
         {cancelled ? <CalendarX2 aria-hidden className="size-[18px]" /> : <CalendarCheck2 aria-hidden className="size-[18px]" />}
         {cancelled ? t("Cancelled", "已取消") : t("Confirmed", "已确认")}
+        {card.provider === "local" && t(" · Kiro calendar", " · Kiro 日历")}
       </p>
       {typeof card.starts_at === "string" && (
         <div className="mt-2">
@@ -178,8 +192,9 @@ const OFFER_TITLE: Record<Offer["tool"], [string, string]> = {
 };
 
 /** An appointment offer sent by the care team. The patient's Accept is the confirmation; nothing books before it. */
-export function OfferCard({ offer, message, zh }: { offer: Offer; message: Message; zh: boolean }) {
+export function OfferCard({ offer, message, zh, canAccept }: { offer: Offer; message: Message; zh: boolean; canAccept: boolean }) {
   const t = tr(zh);
+  const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState<null | "accept" | "decline">(null);
   const [err, setErr] = useState<string | null>(null);
   const [local, setLocal] = useState<Offer | null>(null);
@@ -199,6 +214,7 @@ export function OfferCard({ offer, message, zh }: { offer: Offer; message: Messa
       setLocal(res.offer);
     } catch (e) {
       if (e instanceof ApiError && e.code === "offer_expired") setErr(t("This time is too soon to change now. Please message your nurse.", "离预约时间太近了，请给护士发消息。"));
+      else if (e instanceof ApiError && (e.code === "scheduling_disabled" || e.code === "offer_changed")) setUnavailable(true);
       else if (e instanceof ApiError && e.code === "offer_closed") setErr(null);
       else setErr(t("That didn't go through. Please try again.", "没有成功，请再试一次。"));
     } finally {
@@ -243,18 +259,24 @@ export function OfferCard({ offer, message, zh }: { offer: Offer; message: Messa
         <div className="mt-4" aria-live="polite">
           {o.status === "offered" ? (
             <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2">
-              <Button
-                size="xl"
-                variant="primary"
-                className="w-full px-4"
-                loading={busy === "accept"}
-                disabled={!!busy}
-                onClick={() => void respond("accept")}
-                icon={<Check aria-hidden />}
-                data-testid="offer-accept"
-              >
-                {cancel ? t("Yes, cancel", "好的，取消") : t("Accept", "接受")}
-              </Button>
+              {canAccept && !unavailable ? (
+                <Button
+                  size="xl"
+                  variant="primary"
+                  className="w-full px-4"
+                  loading={busy === "accept"}
+                  disabled={!!busy}
+                  onClick={() => void respond("accept")}
+                  icon={<Check aria-hidden />}
+                  data-testid="offer-accept"
+                >
+                  {cancel ? t("Yes, cancel", "好的，取消") : t("Accept", "接受")}
+                </Button>
+              ) : (
+                <p className="col-span-full text-[16px] text-ink-2">
+                  {t("You can’t accept this offer here. Please message your clinic to confirm.", "目前无法在这里接受此安排。请发消息给诊所确认。")}
+                </p>
+              )}
               <Button
                 size="xl"
                 variant="secondary"
@@ -301,7 +323,7 @@ function OfferStatus({ offer, zh }: { offer: Offer; zh: boolean }) {
         body = t("Your appointment has been cancelled.", "您的预约已取消。");
       } else {
         title = t("Confirmed", "已确认");
-        body = t("We'll remind you the day before.", "我们会在前一天提醒您。");
+        body = t("Your appointment is on the Kiro calendar.", "您的预约已记入 Kiro 日历。");
       }
       break;
     case "declined":
@@ -310,8 +332,8 @@ function OfferStatus({ offer, zh }: { offer: Offer; zh: boolean }) {
       break;
     case "failed":
       tone = "warn";
-      title = t("This time is no longer available", "这个时间已经没有了");
-      body = t("Your care team will send another option.", "护理团队会再给您安排别的时间。");
+      title = t("This change wasn’t confirmed", "此更改未确认");
+      body = t("Please message your clinic to confirm your appointment.", "请发消息给诊所确认您的预约。");
       break;
     case "withdrawn":
       title = t("No longer offered", "此安排已撤回");
@@ -364,13 +386,13 @@ const toggleLabels = (zh: boolean, otherLang: string | null | undefined) => ({
 
 const toggleCls = "text-[14px] [&_button]:inline-flex [&_button]:min-h-11 [&_button]:items-center";
 
-export function PatientMessage({ m, myId, zh, offer }: { m: Message; myId: string; zh: boolean; offer?: Offer | null }) {
+export function PatientMessage({ m, myId, zh, offer, canAccept }: { m: Message; myId: string; zh: boolean; offer?: Offer | null; canAccept: boolean }) {
   const t = tr(zh);
   const mine = m.sender?.id === myId;
   const card = (m.card ?? null) as Record<string, unknown> | null;
   const [showOriginal, setShowOriginal] = useState(false);
 
-  if (m.origin === "offer" && (offer ?? m.offer)) return <OfferCard offer={(offer ?? m.offer)!} message={m} zh={zh} />;
+  if (m.origin === "offer" && (offer ?? m.offer)) return <OfferCard offer={(offer ?? m.offer)!} message={m} zh={zh} canAccept={canAccept} />;
 
   if (m.origin === "call_event") {
     const missed = card?.kind === "missed" || card?.status === "missed" || card?.status === "declined";

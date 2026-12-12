@@ -14,6 +14,7 @@ export type PanelTab = "kiro" | "wellbeing" | "patient";
 
 export function KiroPanel({
   conv,
+  canSchedule,
   tab,
   onTab,
   suggestions,
@@ -31,6 +32,7 @@ export function KiroPanel({
   onClose,
 }: {
   conv: Conversation;
+  canSchedule: boolean;
   tab: PanelTab;
   onTab: (t: PanelTab) => void;
   suggestions: Suggestion[];
@@ -77,13 +79,15 @@ export function KiroPanel({
       />
       <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-8 focus-visible:outline-offset-[-2px]" tabIndex={0} aria-label="Kiro panel content">
         <TabPanel idBase={idBase} id="kiro" hidden={tab !== "kiro"}>
-          <section aria-labelledby="kp-sugg">
-            <h3 id="kp-sugg" className="mb-2.5 flex items-center text-caption font-medium text-muted">
-              Suggestions
-            </h3>
-            <SuggestionList items={suggestions} patientName={personName(conv.patient.display_name)} onUpdate={onSuggestion} freshIds={freshIds} />
-          </section>
-          <section aria-labelledby="kp-notes" className="mt-7">
+          {canSchedule && (
+            <section aria-labelledby="kp-sugg" className="mb-7">
+              <h3 id="kp-sugg" className="mb-2.5 flex items-center text-caption font-medium text-muted">
+                Suggestions · Kiro calendar only
+              </h3>
+              <SuggestionList items={suggestions} patientName={personName(conv.patient.display_name)} onUpdate={onSuggestion} freshIds={freshIds} />
+            </section>
+          )}
+          <section aria-labelledby="kp-notes">
             <h3 id="kp-notes" className="mb-2.5 text-caption font-medium text-muted">
               Notes
             </h3>
@@ -97,6 +101,7 @@ export function KiroPanel({
           {tab === "patient" && (
             <PatientTab
               conv={conv}
+              canSchedule={canSchedule}
               ctx={ctx}
               error={ctxErr}
               reminders={reminders}
