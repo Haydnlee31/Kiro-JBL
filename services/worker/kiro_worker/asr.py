@@ -121,6 +121,8 @@ def _resample_24k_to_16k(pcm24: bytes) -> bytes:
 
 
 _GEMINI_LANGUAGES = {"en": "en-US", "zh": "cmn-Hans-CN", "ms": "ms-MY"}
+_GEMINI_RENEW_AFTER_S = 9 * 60
+_GEMINI_IDLE_AFTER_S = 105
 _MAX_TURNS = 8
 _MAX_TEXT = 8000
 
@@ -158,6 +160,11 @@ class GeminiLiveASR:
         self.on_partial, self.on_final, self.on_fail = on_partial, on_final, on_fail
         self._resources = AsyncExitStack()
         self._session = None
+        self._opening: asyncio.Task | None = None
+        self._closed = False
+        self._retired = False
+        self._renew_at = 0.0
+        self._retirement: asyncio.TimerHandle | None = None
         self._reader: asyncio.Task | None = None
         self._dispatcher: asyncio.Task | None = None
         self._callback: asyncio.Future | None = None
@@ -170,11 +177,44 @@ class GeminiLiveASR:
         self.audio_bytes_sent = 0
 
     async def start(self) -> None:
+        if self._reader is not None or self._opening is not None:
+            raise ASRError("Transcription already started")
+        await self._open()
+
+    async def _open(self) -> None:
+        if self._closed:
+            raise ASRError("Transcription is offline")
+        self._opening = asyncio.create_task(self._connect())
+        try:
+            await self._opening
+        except asyncio.CancelledError:
+            if self._closed and not asyncio.current_task().cancelling():
+                raise ASRError("Transcription is offline") from None
+            raise
+        finally:
+            self._opening = None
+        if self._session is None:
+            raise ASRError("Transcription is offline")
+
+    async def _connect(self) -> None:
         from google import genai
         from google.genai import types
 
-        if self._reader is not None:
-            raise ASRError("Transcription already started")
+        if self._closing is not None:
+            previous = (self._reader, self._dispatcher, self._closing)
+            try:
+                async with asyncio.timeout(self.timeout_s):
+                    await asyncio.wait(previous)
+                for task in previous:
+                    if not task.cancelled():
+                        task.result()
+                if self._closed or not self._retired:
+                    raise ASRError("Transcription is offline")
+            finally:
+                self._retired = False
+            self._closing = None
+            self._changed.clear()
+            self._trailing_boundary = False
         config = types.LiveConnectConfig(
             response_modalities=["TEXT"],
             input_audio_transcription=types.AudioTranscriptionConfig(
@@ -186,18 +226,40 @@ class GeminiLiveASR:
                 activity_handling="NO_INTERRUPTION",
             ),
         )
+        started = asyncio.get_running_loop().time()
         async with AsyncExitStack() as stack, asyncio.timeout(self.timeout_s):
             client = stack.enter_context(
                 genai.Client(api_key=self.api_key, http_options={"api_version": "v1beta"})
             )
             aio = await stack.enter_async_context(client.aio)
             session = await stack.enter_async_context(aio.live.connect(model=self.model, config=config))
+            if self._closed:
+                raise ASRError("Transcription is offline")
             if session.setup_complete is None:
                 raise ASRError("Transcription configuration rejected")
             self._resources = stack.pop_all()
             self._session = session
+        self._renew_at = started + _GEMINI_RENEW_AFTER_S
+        self._schedule_retirement()
         self._dispatcher = asyncio.create_task(self._dispatch())
         self._reader = asyncio.create_task(self._read_loop())
+
+    def _schedule_retirement(self) -> None:
+        if self._retirement is not None:
+            self._retirement.cancel()
+        loop = asyncio.get_running_loop()
+        deadline = min(self._renew_at, loop.time() + _GEMINI_IDLE_AFTER_S)
+        self._retirement = loop.call_at(deadline, self._retire_if_idle)
+
+    def _retire_if_idle(self) -> None:
+        """Never move an unlabelled response or a callback across sockets."""
+        if self._retirement is None or self._current is not None or self._turns:
+            return
+        if self._callback is not None and not self._callback.done():
+            return
+        if asyncio.get_running_loop().time() >= min(self._renew_at, self._retirement.when()):
+            self._retired = True
+            self._stop()
 
     async def _send(self, **kwargs) -> None:
         if self._session is None:
@@ -205,6 +267,8 @@ class GeminiLiveASR:
         try:
             async with asyncio.timeout(self.timeout_s):
                 await self._session.send_realtime_input(**kwargs)
+            if self._closed:
+                raise ASRError("Transcription is offline")
         except BaseException:
             self._stop()
             raise
@@ -212,6 +276,11 @@ class GeminiLiveASR:
     async def begin(self, key: str) -> None:
         from google.genai import types
 
+        if self._closed or self._opening is not None:
+            raise ASRError("Transcription is offline")
+        self._retire_if_idle()
+        if self._retired:
+            await self._open()
         if self._session is None:
             raise ASRError("Transcription is offline")
         if self._current is not None or len(self._turns) >= _MAX_TURNS:
@@ -246,6 +315,7 @@ class GeminiLiveASR:
         if self._session is None:
             return
         self._current = None
+        self._schedule_retirement()
         if turn.finished:
             self._changed.set()
         else:
@@ -320,6 +390,7 @@ class GeminiLiveASR:
                 if not self._callback.cancelled() and (error := self._callback.exception()) is not None:
                     log.warning("Gemini transcription callback failed: %s", type(error).__name__)
                 self._callback = None
+            self._retire_if_idle()
 
     async def _read_loop(self) -> None:
         from google.genai.errors import APIError
@@ -331,10 +402,22 @@ class GeminiLiveASR:
                     received = True
                     if response.server_content is not None:
                         self._transcription(response.server_content)
+                    if response.go_away is not None:
+                        self._renew_at = 0.0
+                        self._retire_if_idle()
+                        if self._session is None:
+                            return
                 if not received:
                     raise ASRError("Transcription stream ended")
         except (ASRError, APIError, OSError, RuntimeError, ValueError, WebSocketException) as exc:
-            log.warning("Gemini transcription interrupted: %s", type(exc).__name__)
+            if (isinstance(exc, APIError) and exc.code == 1008
+                    and exc.details == "Session closed due to client inactivity."):
+                self._renew_at = 0.0
+                self._retire_if_idle()
+            else:
+                self._retired = False
+            if not self._retired:
+                log.warning("Gemini transcription interrupted: %s", type(exc).__name__)
         finally:
             self._stop()
 
@@ -343,6 +426,9 @@ class GeminiLiveASR:
         if self._session is None:
             return
         self._session = None
+        if self._retirement is not None:
+            self._retirement.cancel()
+            self._retirement = None
         if self._reader is not None and self._reader is not asyncio.current_task():
             self._reader.cancel()
         self._closing = asyncio.create_task(self._cleanup())
@@ -363,11 +449,14 @@ class GeminiLiveASR:
             async with asyncio.timeout(3):
                 await self._resources.aclose()
         except (APIError, OSError, RuntimeError, ValueError, WebSocketException) as exc:
+            self._retired = False
             log.info("Gemini transcription cleanup: %s", type(exc).__name__)
 
     async def close(self) -> None:
+        self._closed = True
+        self._retired = False
         self._stop()
-        tasks = [task for task in (self._reader, self._dispatcher, self._callback)
+        tasks = [task for task in (self._opening, self._reader, self._dispatcher, self._callback)
                  if task is not None and task is not asyncio.current_task()]
         for task in tasks:
             task.cancel()

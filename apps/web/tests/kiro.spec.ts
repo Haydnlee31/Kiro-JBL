@@ -1,7 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { ACCOUNTS, login, nurseReady, openAs, patientReady } from "./helpers";
 
 const SHOTS = "screenshots";
+
+async function sendQuestion(patient: Page, nurse: Page, text: string) {
+  await patient.getByTestId("composer").fill(text);
+  const sent = patient.waitForResponse((response) =>
+    response.request().method() === "POST" && response.url().endsWith("/messages"),
+  );
+  await patient.getByTestId("send").click();
+  const response = await sent;
+  expect(response.ok()).toBeTruthy();
+  const message = await response.json();
+  await expect(patient.getByTestId("chat")).toContainText(text);
+  const received = nurse.locator(`[data-testid="staff-message"][data-msg-id="${message.id}"]`);
+  await expect(received).toBeVisible();
+  return received;
+}
 
 test.describe("Kiro patient + nurse journeys", () => {
   test("(a) login routes each role to its own screen", async ({ browser }) => {
@@ -32,12 +47,9 @@ test.describe("Kiro patient + nurse journeys", () => {
     await patientReady(patient.page);
 
     const text = `我想问一下药品A要怎么吃？ (${Date.now() % 10000})`;
-    await patient.page.getByTestId("composer").fill(text);
-    await patient.page.getByTestId("send").click();
-    await expect(patient.page.getByTestId("chat")).toContainText(text);
+    const bubble = await sendQuestion(patient.page, nurse.page, text);
 
     // The nurse reads the English translation (live via translation.updated); the original is one tap away.
-    const bubble = nurse.page.getByTestId("staff-message").last();
     await expect(bubble.getByTestId("message-translation")).toContainText("Translated", { timeout: 45_000 });
     await expect(bubble).not.toContainText("Translating…");
     await bubble.getByRole("button", { name: "Show original" }).click();
@@ -58,10 +70,7 @@ test.describe("Kiro patient + nurse journeys", () => {
     await nurseReady(nurse.page);
     await nurse.page.getByTestId("conv-mdm-lin").click();
 
-    const q = `药品A每天吃几次？ (${Date.now() % 10000})`;
-    await patient.page.getByTestId("composer").fill(q);
-    await patient.page.getByTestId("send").click();
-    await expect(nurse.page.getByTestId("staff-message").last()).toBeVisible();
+    await sendQuestion(patient.page, nurse.page, `药品A每天吃几次？ (${Date.now() % 10000})`);
     await nurse.page.getByTestId("suggest-reply").click();
 
     const chip = nurse.page.getByTestId("reply-suggestion");

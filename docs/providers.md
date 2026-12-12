@@ -68,10 +68,12 @@ The preset is a preference, not the speaker's own voice. No voice samples or enr
 - `TTS_ENABLED` controls approved-message read-aloud separately and defaults to `false`.
 - OpenAI speech is buffered until the output transcript matches the requested script after normalization.
   An incomplete or changed reading is rejected. This check does not establish pronunciation accuracy.
-- Treat live captions as fallible. Gemini Live transcription sessions can time out during longer
-  conversations (plan for a ten-minute session). There is no seamless session extension. Check the
-  status, rejoin if necessary and verify important details in writing. Test duration, accent and
-  interruption handling with synthetic examples before enabling it for users.
+- Treat live captions as fallible. Kiro retires a Gemini transcription connection at an idle
+  boundary after nine minutes, 105 seconds of silence or a provider `GoAway` notice. The next
+  utterance opens a new connection without replaying audio. Continuous speech or pending turns
+  may prevent renewal before the ten-minute provider limit. Check caption status, rejoin if
+  necessary and verify important details in writing. Test duration, accent and interruption
+  handling with synthetic examples before enabling it for users.
 
 ## Run synthetic checks
 

@@ -172,9 +172,10 @@ KIRO_TEST_DB="kiro_test_lk_$(openssl rand -hex 6)" uv run --frozen pytest -q tes
 ```
 
 `KIRO_E2E_NO_RESET=1` bypasses the suite's normal database reset. The Python tests **do** reset
-their own disposable `KIRO_TEST_DB`. The browser test uses separate nurse and patient contexts,
-synthetic microphones, consent on/off, mute/unmute, private interpreter state, peer rejoin and
-hangup. It does not validate production speech quality. Check that no room remains. To compare
+their own disposable `KIRO_TEST_DB`. The browser tests use separate nurse and patient contexts,
+synthetic microphones, consent on/off, mute/unmute, private interpreter state, peer rejoin,
+hangup and logout during a call. Allow for reconnect grace after logout. These tests do not
+validate production speech quality. Check that no room remains. To compare
 direct mode, restart only the API with `CALL_MEDIA_PROVIDER=webrtc` and rerun the browser command
 with `KIRO_CALL_E2E_PROVIDER=webrtc`. Stop the local services and remove only the disposable
 databases you created when finished.

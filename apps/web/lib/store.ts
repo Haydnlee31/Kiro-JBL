@@ -86,6 +86,17 @@ const empty = (): ConvState => ({
 
 type State = Record<string, ConvState>;
 
+const draftPhase: Record<Draft["status"], number> = {
+  generating: 0,
+  needs_review: 1,
+  approved: 2,
+  queued: 3,
+  stale: 4,
+  failed: 4,
+  rejected: 5,
+  sent: 5,
+};
+
 export class Store {
   private state: State = {};
   private listeners = new Set<() => void>();
@@ -161,6 +172,7 @@ export class Store {
     this.mutate(d.conversation_id, (c) => {
       const prev = c.drafts[d.id];
       if (prev && prev.revision > d.revision) return null;
+      if (prev?.revision === d.revision && draftPhase[prev.status] > draftPhase[d.status]) return null;
       return { ...c, drafts: { ...c.drafts, [d.id]: d } };
     });
   }

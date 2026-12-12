@@ -12,7 +12,10 @@ import pytest
 from google import genai
 from google.genai import live
 from kiro_api.config import Settings
+from kiro_worker import asr
 from kiro_worker.asr import ASRError, GeminiLiveASR, speech_recognizer
+from websockets.exceptions import ConnectionClosedError
+from websockets.frames import Close
 
 
 class LiveSocket:
@@ -44,6 +47,8 @@ class LiveSocket:
         self.incoming.task_done()
         if isinstance(message, Exception):
             raise message
+        if isinstance(message, bytes):
+            return message
         return json.dumps({"serverContent": message}).encode()
 
     async def feed(self, **content):
@@ -83,6 +88,13 @@ async def stream(socket):
         yield recognizer
     finally:
         await recognizer.close()
+
+
+@pytest.fixture
+def replacement(stream, monkeypatch):
+    connection = LiveSocket()
+    monkeypatch.setattr(live, "ws_connect", connection.connect)
+    return connection
 
 
 async def _commit(stream, key):
@@ -299,3 +311,230 @@ async def test_callback_error_does_not_drop_next_turn_or_log_content(stream, soc
     await socket.feed(inputTranscription={"text": "First"}, turnComplete=True)
     assert await socket.next_call() == ("final", "one", "First", "gemini-live-1")
     assert "private test content" not in caplog.text
+
+
+async def test_due_session_renews_at_begin_without_replaying_audio(stream, socket, replacement):
+    await _commit(stream, "one")
+    await socket.feed(inputTranscription={"text": "First"})
+    assert await socket.next_call() == ("final", "one", "First", "gemini-live-1")
+    stream._renew_at = asyncio.get_running_loop().time() - 1
+    await stream.begin("two")
+    assert socket.close_count == 1
+    assert replacement.sent == socket.sent[:2]
+    await stream.append(bytes([1, 0]) * 1200)
+    await stream.commit()
+    assert len(replacement.sent) == len(socket.sent) == 4
+    assert replacement.sent[2] != socket.sent[2]
+    assert stream.audio_bytes_sent == 4800
+    await replacement.feed(turnComplete=True)
+    assert await socket.next_call() == ("final", "two", "", "gemini-live-2")
+
+
+@pytest.mark.parametrize("setting", ["_GEMINI_RENEW_AFTER_S", "_GEMINI_IDLE_AFTER_S"])
+async def test_idle_timer_releases_socket_until_speech_returns(socket, monkeypatch, setting):
+    recognizer = _recognizer(socket)
+    with monkeypatch.context() as timing:
+        timing.setattr(asr, setting, 0.2)
+        await recognizer.start()
+    try:
+        replacement = LiveSocket()
+        monkeypatch.setattr(live, "ws_connect", replacement.connect)
+        await asyncio.wait_for(socket.closed.wait(), 1)
+        assert not replacement.sent
+        await _commit(recognizer, "back")
+        await replacement.feed(inputTranscription={"text": "Back"}, turnComplete=True)
+        assert await socket.next_call() == ("final", "back", "Back", "gemini-live-1")
+    finally:
+        await recognizer.close()
+    assert socket.close_count == replacement.close_count == 1
+
+
+async def test_go_away_drains_pending_turns_and_callback_before_retiring(stream, socket, replacement):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_final(key, text, item):
+        if key == "two":
+            entered.set()
+            await release.wait()
+        socket.calls.put_nowait((key, text, item))
+
+    stream.on_final.side_effect = slow_final
+    await _commit(stream, "one")
+    await stream.begin("two")
+    socket.incoming.put_nowait(b'{"goAway":{"timeLeft":"30s"}}')
+    await socket.feed(inputTranscription={"text": "First"}, turnComplete=True)
+    assert await socket.next_call() == ("one", "First", "gemini-live-1")
+    await stream.append(bytes(4800))
+    await stream.commit()
+    await socket.feed(inputTranscription={"text": "Second"}, turnComplete=True)
+    await asyncio.wait_for(entered.wait(), 1)
+    assert not socket.closed.is_set() and not replacement.sent
+    release.set()
+    assert await socket.next_call() == ("two", "Second", "gemini-live-2")
+    await asyncio.wait_for(socket.closed.wait(), 1)
+    assert not replacement.sent
+    await _commit(stream, "three")
+    await replacement.feed(inputTranscription={"text": "Third"}, turnComplete=True)
+    assert await socket.next_call() == ("three", "Third", "gemini-live-3")
+
+
+async def test_documented_idle_expiry_can_reopen_for_new_speech(stream, socket, replacement):
+    expiry = Close(1008, "Session closed due to client inactivity.")
+    socket.incoming.put_nowait(ConnectionClosedError(expiry, None))
+    await asyncio.wait_for(socket.closed.wait(), 1)
+    assert not replacement.sent
+    await _commit(stream, "new")
+    await replacement.feed(inputTranscription={"text": "New"}, turnComplete=True)
+    assert await socket.next_call() == ("final", "new", "New", "gemini-live-1")
+
+
+@pytest.mark.parametrize("pending,code,reason", [
+    (True, 1008, "Session closed due to client inactivity."),
+    (False, 1008, "private test content"),
+    (False, 1011, "Session closed due to client inactivity."),
+])
+async def test_ambiguous_or_unexpected_expiry_is_terminal(
+    stream, socket, replacement, pending, code, reason, caplog,
+):
+    if pending:
+        await _commit(stream, "pending")
+    socket.incoming.put_nowait(ConnectionClosedError(Close(code, reason), None))
+    await asyncio.wait_for(socket.closed.wait(), 1)
+    if pending:
+        assert await socket.next_call() == ("fail", "pending", "transcription_interrupted")
+    with pytest.raises(ASRError, match="offline"):
+        await stream.begin("new")
+    assert not replacement.sent
+    assert "Gemini transcription interrupted" in caplog.text and "private test content" not in caplog.text
+
+
+async def test_rejected_renewal_never_retries_or_sends_audio(stream, socket, replacement):
+    stream._renew_at = 0
+    replacement.setup = {"error": {"code": 400}}
+    with pytest.raises(ASRError, match="configuration rejected"):
+        await stream.begin("new")
+    with pytest.raises(ASRError, match="offline"):
+        await stream.begin("late")
+    assert socket.close_count == replacement.close_count == 1
+    assert replacement.sent == socket.sent and len(socket.sent) == 1
+
+
+@pytest.mark.parametrize("late_success", [False, True])
+async def test_close_wins_during_renewal_setup(stream, socket, replacement, late_success):
+    entered = asyncio.Event()
+
+    async def stalled_setup(**kwargs):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if not late_success:
+                raise
+            return b'{"setupComplete":{}}'
+
+    replacement.recv = stalled_setup
+    stream._renew_at = 0
+    beginning = asyncio.create_task(stream.begin("new"))
+    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(stream.close(), 1)
+    with pytest.raises(ASRError, match="offline"):
+        await beginning
+    with pytest.raises(ASRError, match="offline"):
+        await stream.begin("later")
+    with pytest.raises(ASRError, match="offline"):
+        await stream.start()
+    assert stream._reader is stream._dispatcher is stream._session is None
+    assert socket.close_count == replacement.close_count == 1
+    assert replacement.sent == socket.sent and len(socket.sent) == 1
+
+
+async def test_close_while_retired_session_is_cleaning_up(stream, socket, replacement, monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+    cleanup = stream._cleanup
+
+    async def slow_cleanup():
+        entered.set()
+        await release.wait()
+        await cleanup()
+
+    monkeypatch.setattr(stream, "_cleanup", slow_cleanup)
+    stream._renew_at = 0
+    beginning = asyncio.create_task(stream.begin("new"))
+    await asyncio.wait_for(entered.wait(), 1)
+    closing = asyncio.create_task(stream.close())
+    try:
+        with pytest.raises(ASRError, match="offline"):
+            await asyncio.wait_for(beginning, 1)
+    finally:
+        release.set()
+        await asyncio.wait_for(closing, 1)
+    assert socket.close_count == 1 and not replacement.sent
+
+
+async def test_renewal_waits_for_busy_callback_even_if_next_speech_starts(stream, socket, replacement):
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_final(*args):
+        entered.set()
+        await release.wait()
+        socket.calls.put_nowait(args)
+
+    stream.on_final.side_effect = slow_final
+    await _commit(stream, "one")
+    await socket.feed(inputTranscription={"text": "First"}, turnComplete=True)
+    await asyncio.wait_for(entered.wait(), 1)
+    stream._renew_at = 0
+    await _commit(stream, "two")
+    assert not replacement.sent and not socket.closed.is_set()
+    release.set()
+    assert await socket.next_call() == ("one", "First", "gemini-live-1")
+    await socket.feed(inputTranscription={"text": "Second"}, turnComplete=True)
+    assert await socket.next_call() == ("two", "Second", "gemini-live-2")
+    await asyncio.wait_for(socket.closed.wait(), 1)
+
+
+@pytest.mark.parametrize("failure", ["reader", "cleanup"])
+async def test_fault_during_retirement_prevents_reopening(stream, socket, replacement, failure):
+    if failure == "reader":
+        entered = asyncio.Event()
+
+        async def failing_reader(**kwargs):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise OSError("late failure") from None
+
+        socket.recv = failing_reader
+        await socket.feed(turnComplete=True)
+        await asyncio.wait_for(entered.wait(), 1)
+    else:
+        stream._resources.push_async_callback(AsyncMock(side_effect=OSError("cleanup failure")))
+    stream._renew_at = 0
+    with pytest.raises(ASRError, match="offline"):
+        await stream.begin("new")
+    assert socket.close_count == 1 and not replacement.sent
+
+
+async def test_close_wins_if_renewal_activity_start_is_in_flight(stream, socket, replacement):
+    entered, release = asyncio.Event(), asyncio.Event()
+    send = replacement.send
+
+    async def slow_activity(raw):
+        if "activityStart" in raw:
+            entered.set()
+            await release.wait()
+        else:
+            await send(raw)
+
+    stream._renew_at = 0
+    replacement.send = slow_activity
+    beginning = asyncio.create_task(stream.begin("new"))
+    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(stream.close(), 1)
+    release.set()
+    with pytest.raises(ASRError, match="offline"):
+        await beginning
+    with pytest.raises(ASRError, match="offline"):
+        await stream.append(bytes(4800))
+    assert replacement.sent == socket.sent and len(socket.sent) == 1

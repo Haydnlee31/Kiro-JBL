@@ -24,6 +24,34 @@ async function connected(page: Page) {
   await expect.poll(() => page.evaluate(() => window.__kiroCall?.remoteAudioLevel())).toBeGreaterThan(0.001);
 }
 
+test("revoking a session during a call clears its audio and retires the peer call", async ({ browser }) => {
+  const nurse = await openAs(browser, ACCOUNTS.aisha);
+  const patient = await openAs(browser, ACCOUNTS.lin, { width: 390, height: 844 });
+  try {
+    await nurseReady(nurse.page);
+    await patientReady(patient.page);
+    await expect(patient.page.getByTestId("nurse-presence")).toHaveAttribute("data-online", "true");
+    await patient.page.getByTestId("call-nurse").click();
+    await nurse.page.getByTestId("incoming-call").getByTestId("accept-call").click();
+    await Promise.all([connected(patient.page), connected(nurse.page)]);
+    const session = await (await patient.page.request.get("/api/v1/me")).json();
+    const logout = await patient.page.request.post("/api/v1/auth/logout", {
+      headers: { "x-kiro-csrf": session.csrf_token },
+    });
+    expect(logout.ok()).toBeTruthy();
+    await patient.page.bringToFront();
+    await patient.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(patient.page).toHaveURL(/\/login$/);
+    await expect(patient.page.getByTestId("chat")).toHaveCount(0);
+    await expect(patient.page.getByTestId("remote-audio-host")).toHaveCount(0);
+    await expect(nurse.page.getByTestId("staff-call-panel")).toHaveCount(0, { timeout: 60_000 });
+    await expect(nurse.page.locator('[data-testid="remote-audio-host"] audio')).toHaveCount(0);
+    await expect.poll(() => nurse.page.evaluate(() => window.__kiroCall?.remoteParticipants().length)).toBe(0);
+  } finally {
+    await Promise.all([patient.ctx.close(), nurse.ctx.close()]);
+  }
+});
+
 test("human call uses only the selected transport, shares consent and mute, and releases audio", async ({ browser }) => {
   expect(["livekit", "webrtc"]).toContain(provider);
   const nurse = await openAs(browser, ACCOUNTS.aisha);
